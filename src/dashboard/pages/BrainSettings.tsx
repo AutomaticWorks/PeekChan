@@ -103,8 +103,6 @@ const PROVIDER_DEFAULTS: Record<
 const DEEPSEEK_QUICK_PRESETS = [
   { id: "deepseek-flash", label: "deepseek-flash", badge: "Vision • Fast", vision: true },
   { id: "deepseek-v4-pro", label: "deepseek-v4-pro", badge: "Flagship Reasoning", vision: false },
-  { id: "deepseek-chat", label: "deepseek-chat", badge: "Chat", vision: false },
-  { id: "deepseek-reasoner", label: "deepseek-reasoner", badge: "R1 Reasoning", vision: false },
 ];
 
 export function BrainSettings() {

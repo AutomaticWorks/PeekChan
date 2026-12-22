@@ -271,24 +271,6 @@ impl OpenAiCompatProvider {
                 context_length: Some(128_000),
                 owned_by: Some("deepseek".to_string()),
             },
-            ModelInfo {
-                id: "deepseek-chat".to_string(),
-                name: "DeepSeek Chat".to_string(),
-                supports_vision: false,
-                supports_tools: true,
-                supports_reasoning: false,
-                context_length: Some(64_000),
-                owned_by: Some("deepseek".to_string()),
-            },
-            ModelInfo {
-                id: "deepseek-reasoner".to_string(),
-                name: "DeepSeek Reasoner (R1)".to_string(),
-                supports_vision: false,
-                supports_tools: true,
-                supports_reasoning: true,
-                context_length: Some(64_000),
-                owned_by: Some("deepseek".to_string()),
-            },
         ]
     }
 }
