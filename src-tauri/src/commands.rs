@@ -1,0 +1,1005 @@
+use std::path::PathBuf;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::characters::manifest::CharacterPack;
+use crate::characters::CharacterManager;
+use crate::chat::history::ChatHistoryEntry;
+use crate::computer_use::accessibility::{
+    check_os_permissions, open_os_permission_settings as open_os_perm_settings, OsPermissionStatus,
+};
+use crate::computer_use::{
+    ActionAuditEntry, ConfirmationDecision, DesktopObservationTestResult,
+};
+use crate::config::{AppConfig, AppMode, LlmProviderKind, TtsEngineKind, DEFAULT_SYSTEM_PROMPT};
+use crate::llm::secrets::{ApiKeyStatus, NamedSecretStatus};
+use crate::llm::{create_provider, ConnectionTestResult, ModelInfo};
+use crate::stt::model_manager::SttModelCatalogEntry;
+use crate::stt::{MicDeviceInfo, ShortcutRegistrationStatus, SttStatusInfo};
+use crate::tts::http_tts::{fetch_voicevox_speakers, VoicevoxSpeakerInfo};
+use crate::tts::model_manager::TtsModelCatalogEntry;
+use crate::tts::sherpa::{list_kokoro_voices as sherpa_kokoro_voices, KokoroVoiceInfo};
+use crate::tts::{TtsStatusInfo, TtsTestResult};
+use crate::windows::{self, OverlayEdgeInfo, OVERLAY_LABEL};
+use crate::{lock_unpoisoned, AppState};
+
+// ── Config Commands ──────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_config(state: State<'_, AppState>) -> AppConfig {
+    lock_unpoisoned(&state.config).clone()
+}
+
+#[tauri::command]
+pub fn update_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    new_config: AppConfig,
+) -> Result<AppConfig, String> {
+    let sanitized = new_config.sanitized();
+    let prev = lock_unpoisoned(&state.config).clone();
+
+    sanitized
+        .save(&state.app_data_dir)
+        .map_err(|e| e.to_string())?;
+
+    *lock_unpoisoned(&state.config) = sanitized.clone();
+
+    if sanitized.overlay.avatar_size != prev.overlay.avatar_size {
+        let _ = windows::sync_overlay_window_size(&app, sanitized.overlay.avatar_size);
+    }
+
+    if sanitized.voice.muted || sanitized.voice.tts_engine == TtsEngineKind::Muted {
+        state.tts.stop_and_clear(Some(&app));
+    }
+
+    let shortcuts_changed = sanitized.voice.ptt_shortcut != prev.voice.ptt_shortcut
+        || sanitized.voice.stt_engine != prev.voice.stt_engine
+        || sanitized.safety.kill_switch_shortcut != prev.safety.kill_switch_shortcut;
+    if shortcuts_changed {
+        state.stt.sync_global_shortcuts_async(app.clone());
+    }
+
+    let vad_params_changed = sanitized.voice.stt_engine != prev.voice.stt_engine
+        || sanitized.voice.stt_mode != prev.voice.stt_mode
+        || sanitized.voice.vad_enabled != prev.voice.vad_enabled
+        || (sanitized.voice.vad_threshold - prev.voice.vad_threshold).abs() > 1e-4
+        || sanitized.voice.vad_min_silence_ms != prev.voice.vad_min_silence_ms
+        || sanitized.voice.mic_device != prev.voice.mic_device
+        || sanitized.voice.stt_model_id != prev.voice.stt_model_id;
+    if vad_params_changed {
+        if state.stt.is_hands_free_active() {
+            state.stt.stop_hands_free_vad(&app);
+        }
+        state
+            .stt
+            .sync_hands_free_mode(&app, windows::is_overlay_visible(&app));
+    }
+
+    let _ = app.emit("peekchan://config-updated", &sanitized);
+    Ok(sanitized)
+}
+
+#[tauri::command]
+pub fn set_app_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: AppMode,
+) -> Result<AppConfig, String> {
+    let updated = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        cfg.mode = mode;
+        cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+    if mode == AppMode::ChatOnly {
+        state.computer_use.clear_session_allowlist();
+    }
+    let _ = app.emit("peekchan://config-updated", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn toggle_mute(app: AppHandle, state: State<'_, AppState>) -> Result<AppConfig, String> {
+    let updated = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        cfg.voice.muted = !cfg.voice.muted;
+        cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+    if updated.voice.muted {
+        state.tts.stop_and_clear(Some(&app));
+    }
+    let _ = app.emit("peekchan://config-updated", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn get_default_system_prompt() -> String {
+    DEFAULT_SYSTEM_PROMPT.to_string()
+}
+
+// ── Window Lifecycle & Overlay Commands ──────────────────────────────────────
+
+#[tauri::command]
+pub fn start_peekchan(app: AppHandle, state: State<'_, AppState>) -> Result<OverlayEdgeInfo, String> {
+    let cfg = lock_unpoisoned(&state.config).clone();
+    let edge = windows::start_peekchan_overlay(&app, &cfg)?;
+    state.stt.sync_hands_free_mode(&app, true);
+    Ok(edge)
+}
+
+#[tauri::command]
+pub fn exit_overlay(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.stt.stop_hands_free_vad(&app);
+    windows::exit_overlay_to_dashboard(&app)
+}
+
+#[tauri::command]
+pub fn show_dashboard_window(app: AppHandle) -> Result<(), String> {
+    windows::show_dashboard(&app)
+}
+
+#[tauri::command]
+pub fn get_overlay_visibility(app: AppHandle) -> bool {
+    windows::is_overlay_visible(&app)
+}
+
+#[tauri::command]
+pub fn save_overlay_position(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OverlayEdgeInfo, String> {
+    let overlay = app
+        .get_webview_window(OVERLAY_LABEL)
+        .ok_or_else(|| "Overlay window not found".to_string())?;
+    let pos = overlay
+        .outer_position()
+        .map_err(|e| format!("Failed to read overlay position: {}", e))?;
+
+    let updated = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        cfg.overlay.position_x = Some(pos.x);
+        cfg.overlay.position_y = Some(pos.y);
+        cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+
+    let edge = windows::compute_overlay_edge_info(&overlay);
+    let _ = app.emit("peekchan://overlay-edge", &edge);
+    let _ = app.emit("peekchan://config-updated", &updated);
+    Ok(edge)
+}
+
+#[tauri::command]
+pub fn reset_overlay_position(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OverlayEdgeInfo, String> {
+    let updated = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        cfg.overlay.position_x = None;
+        cfg.overlay.position_y = None;
+        cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+
+    let _ = app.emit("peekchan://config-updated", &updated);
+
+    let overlay = app
+        .get_webview_window(OVERLAY_LABEL)
+        .ok_or_else(|| "Overlay window not found".to_string())?;
+    windows::position_overlay(&overlay, &updated)
+}
+
+#[tauri::command]
+pub fn get_overlay_edge_info(app: AppHandle) -> Result<OverlayEdgeInfo, String> {
+    let overlay = app
+        .get_webview_window(OVERLAY_LABEL)
+        .ok_or_else(|| "Overlay window not found".to_string())?;
+    Ok(windows::compute_overlay_edge_info(&overlay))
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle, state: State<'_, AppState>) {
+    state.chat.abort_active();
+    state.computer_use.emergency_stop(&app, false);
+    state.tts.stop_and_clear(None);
+    state.stt.stop_all_capture(None);
+    app.exit(0);
+}
+
+#[tauri::command]
+pub fn emit_preview_mood(app: AppHandle, mood_id: String) -> Result<(), String> {
+    app.emit("peekchan://mood", &mood_id)
+        .map_err(|e| e.to_string())
+}
+
+// ── Character Pack CRUD & .peekpack Commands ─────────────────────────────────
+
+#[tauri::command]
+pub fn list_character_packs(state: State<'_, AppState>) -> Result<Vec<CharacterPack>, String> {
+    state.characters.list_packs().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_active_character_pack(state: State<'_, AppState>) -> Result<CharacterPack, String> {
+    let active_id = lock_unpoisoned(&state.config).active_character_id.clone();
+    match state.characters.get_pack(&active_id) {
+        Ok(pack) => Ok(pack),
+        Err(_) => {
+            let packs = state.characters.list_packs().map_err(|e| e.to_string())?;
+            packs
+                .into_iter()
+                .next()
+                .ok_or_else(|| "No character packs available".to_string())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn set_active_character_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+) -> Result<CharacterPack, String> {
+    let pack = state
+        .characters
+        .get_pack(&pack_id)
+        .map_err(|e| e.to_string())?;
+
+    let updated = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        cfg.active_character_id = pack.id.clone();
+        cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+
+    let _ = app.emit("peekchan://config-updated", &updated);
+    let _ = app.emit("peekchan://character-updated", &pack);
+    let _ = app.emit("peekchan://mood", &pack.default_mood);
+    Ok(pack)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn create_character_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    author: Option<String>,
+    initial_mood_id: String,
+    filename: String,
+    image_base64: String,
+    description: Option<String>,
+) -> Result<CharacterPack, String> {
+    let bytes = CharacterManager::decode_base64_payload(&image_base64).map_err(|e| e.to_string())?;
+    let pack = state
+        .characters
+        .create_pack(
+            &name,
+            author.as_deref(),
+            &initial_mood_id,
+            &filename,
+            &bytes,
+            description.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+
+    let _ = app.emit("peekchan://character-list-changed", ());
+    Ok(pack)
+}
+
+#[tauri::command]
+pub fn update_character_pack_meta(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+    name: Option<String>,
+    author: Option<String>,
+    default_mood: Option<String>,
+) -> Result<CharacterPack, String> {
+    let pack = state
+        .characters
+        .update_pack_meta(&pack_id, name, author, default_mood)
+        .map_err(|e| e.to_string())?;
+
+    notify_if_active_character(&app, &state, &pack);
+    Ok(pack)
+}
+
+#[tauri::command]
+pub fn delete_character_pack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+) -> Result<(), String> {
+    state
+        .characters
+        .delete_pack(&pack_id)
+        .map_err(|e| e.to_string())?;
+
+    // If the deleted pack was active, fall back to default
+    let reset_active = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        if cfg.active_character_id == pack_id {
+            cfg.active_character_id = crate::characters::DEFAULT_CHARACTER_ID.to_string();
+            let _ = cfg.save(&state.app_data_dir);
+            Some(cfg.clone())
+        } else {
+            None
+        }
+    };
+
+    if let Some(cfg) = reset_active {
+        let _ = app.emit("peekchan://config-updated", &cfg);
+        if let Ok(pack) = state.characters.get_pack(&cfg.active_character_id) {
+            let _ = app.emit("peekchan://character-updated", &pack);
+        }
+    }
+    let _ = app.emit("peekchan://character-list-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn add_mood_image_base64(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+    mood_id: String,
+    filename: String,
+    image_base64: String,
+    description: String,
+) -> Result<CharacterPack, String> {
+    let bytes = CharacterManager::decode_base64_payload(&image_base64).map_err(|e| e.to_string())?;
+    let pack = state
+        .characters
+        .add_mood_from_bytes(&pack_id, &mood_id, &filename, &bytes, &description)
+        .map_err(|e| e.to_string())?;
+
+    notify_if_active_character(&app, &state, &pack);
+    Ok(pack)
+}
+
+#[tauri::command]
+pub fn add_mood_image_from_path(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+    mood_id: String,
+    source_path: String,
+    description: String,
+) -> Result<CharacterPack, String> {
+    let pack = state
+        .characters
+        .add_mood_from_path(&pack_id, &mood_id, &PathBuf::from(source_path), &description)
+        .map_err(|e| e.to_string())?;
+
+    notify_if_active_character(&app, &state, &pack);
+    Ok(pack)
+}
+
+#[tauri::command]
+pub fn update_mood_meta(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+    mood_id: String,
+    new_id: Option<String>,
+    description: Option<String>,
+) -> Result<CharacterPack, String> {
+    let pack = state
+        .characters
+        .update_mood(&pack_id, &mood_id, new_id, description)
+        .map_err(|e| e.to_string())?;
+
+    notify_if_active_character(&app, &state, &pack);
+    Ok(pack)
+}
+
+#[tauri::command]
+pub fn set_mood_talking_image(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+    mood_id: String,
+    filename: Option<String>,
+    image_base64: Option<String>,
+) -> Result<CharacterPack, String> {
+    let bytes = match image_base64 {
+        Some(ref b64) => Some(
+            CharacterManager::decode_base64_payload(b64).map_err(|e| e.to_string())?,
+        ),
+        None => None,
+    };
+    let pack = state
+        .characters
+        .set_mood_talking_file(&pack_id, &mood_id, filename.as_deref(), bytes.as_deref())
+        .map_err(|e| e.to_string())?;
+
+    notify_if_active_character(&app, &state, &pack);
+    Ok(pack)
+}
+
+#[tauri::command]
+pub fn remove_mood(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pack_id: String,
+    mood_id: String,
+) -> Result<CharacterPack, String> {
+    let pack = state
+        .characters
+        .remove_mood(&pack_id, &mood_id)
+        .map_err(|e| e.to_string())?;
+
+    notify_if_active_character(&app, &state, &pack);
+    Ok(pack)
+}
+
+#[tauri::command]
+pub async fn export_peekpack(
+    app: AppHandle,
+    pack_id: String,
+    dest_path: String,
+) -> Result<(), String> {
+    let dest = PathBuf::from(dest_path);
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state
+            .characters
+            .export_peekpack(&pack_id, &dest)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Export worker failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn import_peekpack(
+    app: AppHandle,
+    zip_path: String,
+) -> Result<CharacterPack, String> {
+    let app_clone = app.clone();
+    let zip = PathBuf::from(zip_path);
+    let pack = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        state
+            .characters
+            .import_peekpack(&zip)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Import worker failed: {}", e))??;
+
+    let _ = app.emit("peekchan://character-list-changed", ());
+    Ok(pack)
+}
+
+fn notify_if_active_character(app: &AppHandle, state: &State<'_, AppState>, pack: &CharacterPack) {
+    let active_id = lock_unpoisoned(&state.config).active_character_id.clone();
+    if active_id == pack.id {
+        let _ = app.emit("peekchan://character-updated", pack);
+    }
+    let _ = app.emit("peekchan://character-list-changed", ());
+}
+
+// ── Brain (LLM), Keychain Secrets & Streaming Chat Commands ──────────────────
+
+#[tauri::command]
+pub fn set_provider_api_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    provider: LlmProviderKind,
+    api_key: String,
+) -> Result<ApiKeyStatus, String> {
+    let status = state.secrets.set_api_key(provider, &api_key)?;
+    let _ = app.emit("peekchan://api-key-updated", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn get_provider_api_key_status(
+    state: State<'_, AppState>,
+    provider: LlmProviderKind,
+) -> ApiKeyStatus {
+    state.secrets.get_status(provider)
+}
+
+#[tauri::command]
+pub fn delete_provider_api_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    provider: LlmProviderKind,
+) -> Result<ApiKeyStatus, String> {
+    let status = state.secrets.delete_api_key(provider)?;
+    let _ = app.emit("peekchan://api-key-updated", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+pub async fn list_llm_models(
+    state: State<'_, AppState>,
+    provider_override: Option<LlmProviderKind>,
+    base_url_override: Option<String>,
+) -> Result<Vec<ModelInfo>, String> {
+    let mut brain = lock_unpoisoned(&state.config).brain.clone();
+    if let Some(p) = provider_override {
+        brain.provider = p;
+    }
+    if let Some(url) = base_url_override {
+        if !url.trim().is_empty() {
+            brain.base_url = url;
+        }
+    }
+    let api_key = state.secrets.get_api_key(brain.provider).map(|(k, _)| k);
+    let provider = create_provider(&brain, api_key);
+    provider.list_models().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn test_llm_connection(
+    state: State<'_, AppState>,
+    provider_override: Option<LlmProviderKind>,
+    base_url_override: Option<String>,
+    model_override: Option<String>,
+) -> Result<ConnectionTestResult, String> {
+    let mut brain = lock_unpoisoned(&state.config).brain.clone();
+    if let Some(p) = provider_override {
+        brain.provider = p;
+    }
+    if let Some(url) = base_url_override {
+        if !url.trim().is_empty() {
+            brain.base_url = url;
+        }
+    }
+    if let Some(m) = model_override {
+        if !m.trim().is_empty() {
+            brain.model = m;
+        }
+    }
+    let api_key = state.secrets.get_api_key(brain.provider).map(|(k, _)| k);
+    let provider = create_provider(&brain, api_key);
+    provider.test_connection().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn send_chat_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    user_text: String,
+) -> Result<String, String> {
+    let cfg = lock_unpoisoned(&state.config).clone();
+    let active_pack = state
+        .characters
+        .get_pack(&cfg.active_character_id)
+        .ok()
+        .or_else(|| {
+            state
+                .characters
+                .list_packs()
+                .ok()
+                .and_then(|packs| packs.into_iter().next())
+        });
+
+    state.chat.send_user_message(
+        app,
+        cfg,
+        active_pack,
+        &state.secrets,
+        std::sync::Arc::clone(&state.tts),
+        std::sync::Arc::clone(&state.computer_use),
+        user_text,
+    )
+}
+
+#[tauri::command]
+pub fn abort_chat(app: AppHandle, state: State<'_, AppState>) {
+    state.chat.abort_active();
+    state.computer_use.emergency_stop(&app, false);
+    state.tts.stop_and_clear(Some(&app));
+    if state.stt.is_recording_ptt() {
+        state.stt.stop_all_capture(Some(&app));
+    }
+    let _ = app.emit("peekchan://status", Option::<String>::None);
+}
+
+#[tauri::command]
+pub fn get_chat_history(state: State<'_, AppState>) -> Vec<ChatHistoryEntry> {
+    state.chat.list_history()
+}
+
+#[tauri::command]
+pub fn clear_chat_history(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.chat.clear_history()?;
+    let _ = app.emit("peekchan://history-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn export_chat_history(
+    state: State<'_, AppState>,
+    dest_path: String,
+) -> Result<(), String> {
+    state.chat.export_history(&PathBuf::from(dest_path))
+}
+
+// ── Voice (TTS), Model Manager, VOICEVOX & Voice Cloning Commands ────────────
+
+#[tauri::command]
+pub fn get_tts_status(state: State<'_, AppState>) -> TtsStatusInfo {
+    let voice_cfg = lock_unpoisoned(&state.config).voice.clone();
+    state.tts.get_status(&voice_cfg)
+}
+
+#[tauri::command]
+pub fn list_tts_models(state: State<'_, AppState>) -> Vec<TtsModelCatalogEntry> {
+    state.tts.list_models()
+}
+
+#[tauri::command]
+pub fn download_tts_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<(), String> {
+    state.tts.models.start_download(app, model_id)
+}
+
+#[tauri::command]
+pub fn cancel_tts_model_download(state: State<'_, AppState>, model_id: String) -> bool {
+    state.tts.models.cancel_download(&model_id)
+}
+
+#[tauri::command]
+pub async fn delete_tts_model(
+    app: AppHandle,
+    model_id: String,
+) -> Result<(), String> {
+    let app_clone = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        state.tts.invalidate_model_cache(&model_id);
+        state.tts.models.delete_model(&model_id)
+    })
+    .await
+    .map_err(|e| format!("Delete TTS model worker failed: {}", e))??;
+    let _ = app.emit("peekchan://tts-models-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_custom_tts_model(
+    app: AppHandle,
+    folder_path: String,
+    display_name: Option<String>,
+) -> Result<TtsModelCatalogEntry, String> {
+    let app_clone = app.clone();
+    let folder = PathBuf::from(folder_path);
+    let entry = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        state
+            .tts
+            .models
+            .import_custom_model_folder(&folder, display_name.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Import TTS model worker failed: {}", e))??;
+    let _ = app.emit("peekchan://tts-models-updated", ());
+    Ok(entry)
+}
+
+#[tauri::command]
+pub async fn import_custom_clone_wav(
+    app: AppHandle,
+    wav_path: String,
+) -> Result<AppConfig, String> {
+    let app_clone = app.clone();
+    let wav = PathBuf::from(wav_path);
+    let updated = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let saved_path = state.tts.models.import_clone_wav(&wav)?;
+        let mut cfg = lock_unpoisoned(&state.config);
+        cfg.voice.custom_clone_wav_path = Some(saved_path);
+        cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
+        Ok::<AppConfig, String>(cfg.clone())
+    })
+    .await
+    .map_err(|e| format!("Import clone WAV worker failed: {}", e))??;
+    let _ = app.emit("peekchan://config-updated", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn clear_custom_clone_wav(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppConfig, String> {
+    let updated = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        cfg.voice.custom_clone_wav_path = None;
+        cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
+        cfg.clone()
+    };
+    let _ = app.emit("peekchan://config-updated", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn list_kokoro_voices() -> Vec<KokoroVoiceInfo> {
+    sherpa_kokoro_voices()
+}
+
+#[tauri::command]
+pub async fn list_voicevox_speakers(
+    state: State<'_, AppState>,
+    voicevox_url_override: Option<String>,
+) -> Result<Vec<VoicevoxSpeakerInfo>, String> {
+    let url = voicevox_url_override
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| lock_unpoisoned(&state.config).voice.voicevox_url.clone());
+    fetch_voicevox_speakers(&url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_http_tts_api_key(
+    state: State<'_, AppState>,
+    api_key: String,
+) -> Result<NamedSecretStatus, String> {
+    state.secrets.set_http_tts_api_key(&api_key)
+}
+
+#[tauri::command]
+pub fn get_http_tts_api_key_status(state: State<'_, AppState>) -> NamedSecretStatus {
+    state.secrets.get_http_tts_api_key_status()
+}
+
+#[tauri::command]
+pub fn delete_http_tts_api_key(state: State<'_, AppState>) -> Result<NamedSecretStatus, String> {
+    state.secrets.delete_http_tts_api_key()
+}
+
+#[tauri::command]
+pub async fn test_tts_voice(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    sample_text: String,
+) -> Result<TtsTestResult, String> {
+    let voice_cfg = lock_unpoisoned(&state.config).voice.clone();
+    let http_api_key = state.secrets.get_http_tts_api_key().map(|(k, _)| k);
+    state
+        .tts
+        .test_voice(app, voice_cfg, http_api_key, sample_text)
+        .await
+}
+
+#[tauri::command]
+pub fn stop_tts_playback(app: AppHandle, state: State<'_, AppState>) {
+    state.tts.stop_and_clear(Some(&app));
+}
+
+// ── Voice Input (STT), Silero VAD, Microphone & Global Shortcut Commands ─────
+
+#[tauri::command]
+pub fn get_stt_status(state: State<'_, AppState>) -> SttStatusInfo {
+    let voice_cfg = lock_unpoisoned(&state.config).voice.clone();
+    state.stt.get_status(&voice_cfg)
+}
+
+#[tauri::command]
+pub fn list_stt_models(state: State<'_, AppState>) -> Vec<SttModelCatalogEntry> {
+    state.stt.list_models()
+}
+
+#[tauri::command]
+pub fn download_stt_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    model_id: String,
+) -> Result<(), String> {
+    state.stt.models.start_download(app, model_id)
+}
+
+#[tauri::command]
+pub fn cancel_stt_model_download(state: State<'_, AppState>, model_id: String) -> bool {
+    state.stt.models.cancel_download(&model_id)
+}
+
+#[tauri::command]
+pub async fn delete_stt_model(
+    app: AppHandle,
+    model_id: String,
+) -> Result<(), String> {
+    let app_clone = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        state.stt.invalidate_model_cache(&model_id);
+        if model_id == crate::stt::model_manager::SILERO_VAD_MODEL_ID {
+            state.stt.stop_hands_free_vad(&app_clone);
+        }
+        state.stt.models.delete_model(&model_id)
+    })
+    .await
+    .map_err(|e| format!("Delete STT model worker failed: {}", e))??;
+    let _ = app.emit("peekchan://stt-models-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn import_custom_stt_model(
+    app: AppHandle,
+    folder_path: String,
+    display_name: Option<String>,
+) -> Result<SttModelCatalogEntry, String> {
+    let app_clone = app.clone();
+    let folder = PathBuf::from(folder_path);
+    let entry = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        state
+            .stt
+            .models
+            .import_custom_model_folder(&folder, display_name.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Import STT model worker failed: {}", e))??;
+    let _ = app.emit("peekchan://stt-models-updated", ());
+    Ok(entry)
+}
+
+#[tauri::command]
+pub async fn list_mic_devices(app: AppHandle) -> Vec<MicDeviceInfo> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.stt.list_mic_devices()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn start_voice_input(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    auto_send: Option<bool>,
+) -> Result<(), String> {
+    state.stt.start_ptt(&app, auto_send.unwrap_or(true))
+}
+
+#[tauri::command]
+pub fn stop_voice_input(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.stt.stop_ptt(&app)
+}
+
+#[tauri::command]
+pub fn cancel_voice_input(app: AppHandle, state: State<'_, AppState>) {
+    state.stt.stop_all_capture(Some(&app));
+}
+
+#[tauri::command]
+pub fn toggle_hands_free_vad(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    if enabled {
+        state.stt.start_hands_free_vad(&app)?;
+        Ok(true)
+    } else {
+        state.stt.stop_hands_free_vad(&app);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+pub fn start_mic_test(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    device_name: Option<String>,
+) -> Result<(), String> {
+    state.stt.start_mic_test(&app, device_name)
+}
+
+#[tauri::command]
+pub fn stop_mic_test(app: AppHandle, state: State<'_, AppState>) {
+    state.stt.stop_mic_test(&app);
+}
+
+#[tauri::command]
+pub fn set_http_stt_api_key(
+    state: State<'_, AppState>,
+    api_key: String,
+) -> Result<NamedSecretStatus, String> {
+    state.secrets.set_http_stt_api_key(&api_key)
+}
+
+#[tauri::command]
+pub fn get_http_stt_api_key_status(state: State<'_, AppState>) -> NamedSecretStatus {
+    state.secrets.get_http_stt_api_key_status()
+}
+
+#[tauri::command]
+pub fn delete_http_stt_api_key(state: State<'_, AppState>) -> Result<NamedSecretStatus, String> {
+    state.secrets.delete_http_stt_api_key()
+}
+
+#[tauri::command]
+pub fn get_shortcut_status(state: State<'_, AppState>) -> ShortcutRegistrationStatus {
+    state.stt.get_shortcut_status()
+}
+
+#[tauri::command]
+pub async fn reregister_global_shortcuts(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ShortcutRegistrationStatus, String> {
+    let app_clone = app.clone();
+    let _ = state;
+    tokio::task::spawn_blocking(move || {
+        let st = app_clone.state::<AppState>();
+        st.stt.apply_global_shortcuts_blocking(&app_clone)
+    })
+    .await
+    .map_err(|e| format!("Failed to re-register shortcuts: {}", e))
+}
+
+// ── Computer-Use Safety, Confirmations, Audit Log & OS Permissions ───────────
+
+#[tauri::command]
+pub fn respond_action_confirmation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    confirmation_id: String,
+    decision: ConfirmationDecision,
+) -> bool {
+    state
+        .computer_use
+        .resolve_confirmation(&app, &confirmation_id, decision)
+}
+
+#[tauri::command]
+pub fn get_action_audit_log(state: State<'_, AppState>) -> Vec<ActionAuditEntry> {
+    state.computer_use.list_audit_log()
+}
+
+#[tauri::command]
+pub fn clear_action_audit_log(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.computer_use.clear_audit_log(&app)
+}
+
+#[tauri::command]
+pub fn export_action_audit_log(
+    state: State<'_, AppState>,
+    dest_path: String,
+) -> Result<(), String> {
+    state.computer_use.export_audit_log(&PathBuf::from(dest_path))
+}
+
+#[tauri::command]
+pub async fn get_os_permissions() -> OsPermissionStatus {
+    tokio::task::spawn_blocking(check_os_permissions)
+        .await
+        .unwrap_or_else(|_| check_os_permissions())
+}
+
+#[tauri::command]
+pub fn open_os_permission_settings(app: AppHandle, kind: String) -> Result<String, String> {
+    open_os_perm_settings(&app, &kind)
+}
+
+#[tauri::command]
+pub async fn test_desktop_observation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DesktopObservationTestResult, String> {
+    state.computer_use.run_observation_test(app).await
+}
+
+#[tauri::command]
+pub fn trigger_emergency_stop(app: AppHandle, state: State<'_, AppState>) {
+    state.chat.abort_active();
+    state.computer_use.emergency_stop(&app, true);
+    state.tts.stop_and_clear(Some(&app));
+    state.stt.stop_all_capture(Some(&app));
+    let _ = app.emit("peekchan://emergency-stop", "Stopped! Hands off the keyboard!");
+}

@@ -1,0 +1,58 @@
+{
+  "name": "peekchan",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Open-Source Rust + Tauri v2 Anime Desktop Companion & Computer-Use Agent",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Khangle272/PeekChan.git"
+  },
+  "homepage": "https://github.com/Khangle272/PeekChan#readme",
+  "bugs": {
+    "url": "https://github.com/Khangle272/PeekChan/issues"
+  },
+  "keywords": [
+    "tauri",
+    "rust",
+    "react",
+    "desktop-companion",
+    "anime",
+    "ai-agent",
+    "computer-use",
+    "sherpa-onnx",
+    "tts",
+    "stt"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0",
+    "@tauri-apps/plugin-dialog": "^2.2.0",
+    "@tauri-apps/plugin-fs": "^2.2.0",
+    "@tauri-apps/plugin-opener": "^2.2.0",
+    "@tauri-apps/plugin-store": "^2.2.0",
+    "framer-motion": "^12.0.0",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.6",
+    "@tauri-apps/cli": "^2.2.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.6",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}

@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+dist/
+dist-ssr/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# Large model weights & user-exported archives (never commit)
+*.onnx
+*.bin
+*.safetensors
+*.gguf
+*.pt
+*.pth
+*.tar.bz2
+*.peekpack
+
+# Secrets & environment
+.env
+.env.*
+secrets.json
+
+# Internal planning notes (kept local)
+PeekChan_prompt.md
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.local

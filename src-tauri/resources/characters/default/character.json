@@ -1,0 +1,112 @@
+{
+  "id": "peekchan-default",
+  "name": "PeekChan",
+  "version": "1.0.1",
+  "author": "PeekChan Default",
+  "default_mood": "idle",
+  "recommended_voice": {
+    "engine": "kokoro",
+    "voice_id": "af_kore",
+    "ja_voice_id": "jf_alpha",
+    "pitch_semitones": 1.5,
+    "speed": 1.05
+  },
+  "moods": [
+    {
+      "id": "idle",
+      "file": "idle.png",
+      "talking_file": null,
+      "description": "Default relaxed, warm, friendly listening expression with sparkling eyes"
+    },
+    {
+      "id": "angry",
+      "file": "angry.png",
+      "talking_file": null,
+      "description": "Frowning with crossed arms and anger marks, upset or stern"
+    },
+    {
+      "id": "annoyed",
+      "file": "annoyed.png",
+      "talking_file": null,
+      "description": "Pouting with crossed arms and huffing, playfully sulky or encountering an error"
+    },
+    {
+      "id": "crying",
+      "file": "crying.png",
+      "talking_file": null,
+      "description": "Sobbing with tears, sad, apologetic, or dramatic distress"
+    },
+    {
+      "id": "determined",
+      "file": "determined.png",
+      "talking_file": null,
+      "description": "Fist raised forward with energy lines, ready to tackle a task"
+    },
+    {
+      "id": "happy",
+      "file": "happy.png",
+      "talking_file": null,
+      "description": "Smiling widely, cheering with arms raised, excited or celebrating"
+    },
+    {
+      "id": "love",
+      "file": "love.png",
+      "talking_file": null,
+      "description": "Warm closed-eye smile holding a heart, grateful or affectionate"
+    },
+    {
+      "id": "panicked",
+      "file": "panicked.png",
+      "talking_file": null,
+      "description": "Overwhelmed and flustered panic, shocked by an unexpected error"
+    },
+    {
+      "id": "pleading",
+      "file": "pleading.png",
+      "talking_file": null,
+      "description": "Acting cute, puffy cheeks, sparkling eyes, pleading or affectionate"
+    },
+    {
+      "id": "proud",
+      "file": "proud.png",
+      "talking_file": null,
+      "description": "Hands on hips with sparkling confidence, proud of a completed task"
+    },
+    {
+      "id": "scheming",
+      "file": "scheming.png",
+      "talking_file": null,
+      "description": "Mischievous sly smile with dark aura, plotting or playful banter"
+    },
+    {
+      "id": "shy",
+      "file": "shy.png",
+      "talking_file": null,
+      "description": "Deep blush, bashful, embarrassed, or flustered"
+    },
+    {
+      "id": "sleepy",
+      "file": "sleepy.png",
+      "talking_file": null,
+      "description": "Yawning with closed eyes, tired, relaxed, or late-night mood"
+    },
+    {
+      "id": "smug",
+      "file": "smug.png",
+      "talking_file": null,
+      "description": "Playfully cheeky, sticking tongue out, teasing or smug"
+    },
+    {
+      "id": "surprised",
+      "file": "surprised.png",
+      "talking_file": null,
+      "description": "Wide-eyed shock, amazed, or caught off guard"
+    },
+    {
+      "id": "thinking",
+      "file": "thinking.png",
+      "talking_file": null,
+      "description": "Quiet deadpan stare with ellipsis, pondering, reading the screen, or waiting"
+    }
+  ]
+}

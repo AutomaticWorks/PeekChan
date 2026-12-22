@@ -1,0 +1,487 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
+import {
+  Activity,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Download,
+  History,
+  MessageSquare,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  User,
+} from "lucide-react";
+import { useDashboardStore } from "../../shared/store";
+import { tauriClient } from "../../shared/tauriClient";
+import type { ActionAuditEntry, ChatHistoryEntry } from "../../shared/types";
+
+type HistorySubTab = "chat" | "audit";
+
+export function HistoryPage() {
+  const { config, pushToast } = useDashboardStore();
+  const [subTab, setSubTab] = useState<HistorySubTab>("chat");
+  const [entries, setEntries] = useState<ChatHistoryEntry[]>([]);
+  const [auditEntries, setAuditEntries] = useState<ActionAuditEntry[]>([]);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
+
+  const loadAll = useCallback(async () => {
+    try {
+      const [chatList, auditList] = await Promise.all([
+        tauriClient.getChatHistory(),
+        tauriClient.getActionAuditLog(),
+      ]);
+      setEntries(chatList);
+      setAuditEntries(auditList);
+    } catch (err) {
+      pushToast(`Failed to load history: ${String(err)}`, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void loadAll();
+    const unlisteners: Array<() => void> = [];
+    void Promise.all([
+      tauriClient.onHistoryUpdated(() => {
+        void tauriClient.getChatHistory().then(setEntries).catch(() => {});
+      }),
+      tauriClient.onAuditLogUpdated(() => {
+        void tauriClient.getActionAuditLog().then(setAuditEntries).catch(() => {});
+      }),
+    ]).then((fns) => unlisteners.push(...fns));
+
+    return () => {
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [loadAll]);
+
+  const filteredChat = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return entries;
+    return entries.filter(
+      (e) =>
+        e.text.toLowerCase().includes(q) ||
+        (e.mood && e.mood.toLowerCase().includes(q)) ||
+        (e.model && e.model.toLowerCase().includes(q)),
+    );
+  }, [entries, query]);
+
+  const filteredAudit = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return auditEntries;
+    return auditEntries.filter(
+      (a) =>
+        a.tool_name.toLowerCase().includes(q) ||
+        a.summary.toLowerCase().includes(q) ||
+        a.status.toLowerCase().includes(q) ||
+        a.arguments_json.toLowerCase().includes(q) ||
+        a.result_preview.toLowerCase().includes(q),
+    );
+  }, [auditEntries, query]);
+
+  const handleClear = async () => {
+    if (subTab === "chat" && entries.length === 0) return;
+    if (subTab === "audit" && auditEntries.length === 0) return;
+
+    if (!confirmClear) {
+      setConfirmClear(true);
+      window.setTimeout(() => setConfirmClear(false), 3800);
+      return;
+    }
+    setConfirmClear(false);
+
+    if (subTab === "chat") {
+      try {
+        await tauriClient.clearChatHistory();
+        setEntries([]);
+        pushToast("Conversation history cleared", "info");
+      } catch (err) {
+        pushToast(`Failed to clear history: ${String(err)}`, "error");
+      }
+    } else {
+      try {
+        await tauriClient.clearActionAuditLog();
+        setAuditEntries([]);
+        pushToast("Action audit log cleared", "info");
+      } catch (err) {
+        pushToast(`Failed to clear audit log: ${String(err)}`, "error");
+      }
+    }
+  };
+
+  const handleCopyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+    } catch {
+      pushToast("Could not access clipboard", "warning");
+    }
+  };
+
+  const handleExport = async () => {
+    try {
+      const isChat = subTab === "chat";
+      const dest = await save({
+        title: isChat
+          ? "Export PeekChan Conversation History"
+          : "Export Computer-Use Action Audit Log",
+        defaultPath: isChat ? "peekchan-history.md" : "peekchan-audit-log.md",
+        filters: [
+          { name: "Markdown Report", extensions: ["md"] },
+          { name: "JSON Data", extensions: ["json"] },
+        ],
+      });
+      if (!dest) return;
+      if (isChat) {
+        await tauriClient.exportChatHistory(dest);
+        pushToast("Exported conversation history", "success");
+      } else {
+        await tauriClient.exportActionAuditLog(dest);
+        pushToast("Exported action audit log", "success");
+      }
+    } catch (err) {
+      pushToast(`Failed to export: ${String(err)}`, "error");
+    }
+  };
+
+  const isDark = (config?.theme ?? "dark") === "dark";
+  const cardBg = isDark
+    ? "border-slate-800/80 bg-slate-900/60"
+    : "border-slate-200 bg-white";
+  const inputBg = isDark
+    ? "border-slate-700 bg-slate-950 text-slate-100"
+    : "border-slate-300 bg-slate-50 text-slate-900";
+  const activeCount = subTab === "chat" ? entries.length : auditEntries.length;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight">History &amp; Action Audit Log</h2>
+          <p className="text-sm text-slate-400">
+            {entries.length} message{entries.length === 1 ? "" : "s"} &bull; {auditEntries.length}{" "}
+            audited computer-use action{auditEntries.length === 1 ? "" : "s"} stored locally.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExport()}
+            disabled={activeCount === 0}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
+              isDark
+                ? "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Export</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleClear()}
+            disabled={activeCount === 0}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
+              confirmClear
+                ? "border-rose-500 bg-rose-500 text-white"
+                : isDark
+                  ? "border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
+                  : "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+            }`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>
+              {confirmClear
+                ? `Confirm Clear ${subTab === "chat" ? "Chat" : "Audit"}?`
+                : `Clear ${subTab === "chat" ? "Chat" : "Audit"}`}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Sub-tab Switcher */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("chat");
+            setConfirmClear(false);
+          }}
+          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+            subTab === "chat"
+              ? isDark
+                ? "border-sky-500 bg-sky-500/15 text-sky-400"
+                : "border-sky-500 bg-sky-50 text-sky-700"
+              : isDark
+                ? "border-slate-800 bg-slate-900/50 text-slate-400 hover:bg-slate-800"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <MessageSquare className="h-3.5 w-3.5" />
+          <span>Conversation History</span>
+          <span
+            className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+              isDark ? "bg-slate-800/80" : "bg-slate-200/80 text-slate-700"
+            }`}
+          >
+            {entries.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("audit");
+            setConfirmClear(false);
+          }}
+          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+            subTab === "audit"
+              ? isDark
+                ? "border-indigo-500 bg-indigo-500/15 text-indigo-400"
+                : "border-indigo-500 bg-indigo-50 text-indigo-700"
+              : isDark
+                ? "border-slate-800 bg-slate-900/50 text-slate-400 hover:bg-slate-800"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>Computer-Use Audit Log</span>
+          <span
+            className={`rounded-md px-1.5 py-0.5 text-[10px] ${
+              isDark ? "bg-slate-800/80" : "bg-slate-200/80 text-slate-700"
+            }`}
+          >
+            {auditEntries.length}
+          </span>
+        </button>
+      </div>
+
+      {/* Search Bar */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={
+            subTab === "chat"
+              ? "Search messages, moods, or model IDs..."
+              : "Search tools, actions, statuses, or results..."
+          }
+          className={`w-full rounded-xl border py-2.5 pr-4 pl-10 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+        />
+      </div>
+
+      {loading ? (
+        <div className={`rounded-2xl border p-12 text-center text-sm text-slate-400 ${cardBg}`}>
+          Loading logs...
+        </div>
+      ) : subTab === "chat" ? (
+        filteredChat.length === 0 ? (
+          <div
+            className={`flex flex-col items-center justify-center rounded-2xl border py-16 text-center ${cardBg}`}
+          >
+            <History className="h-10 w-10 text-slate-500" />
+            <p className="mt-3 text-sm font-medium">
+              {entries.length === 0 ? "No conversation history yet" : "No matching messages"}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              {entries.length === 0
+                ? "Click Start PeekChan and send a message from the overlay to begin chatting."
+                : "Try a different search keyword."}
+            </p>
+          </div>
+        ) : (
+          <div
+            className={`divide-y rounded-2xl border ${cardBg} ${
+              isDark ? "divide-slate-800/70" : "divide-slate-200"
+            }`}
+          >
+            {[...filteredChat].reverse().map((entry) => {
+              const isUser = entry.role === "user";
+              const timeLabel = formatTimestamp(entry.timestamp);
+              return (
+                <div key={entry.id} className="flex items-start gap-3 p-4">
+                  <div
+                    className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                      isUser
+                        ? "bg-slate-700/60 text-slate-200"
+                        : "bg-sky-500/15 text-sky-400 ring-1 ring-sky-400/25"
+                    }`}
+                  >
+                    {isUser ? <User className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold">{isUser ? "You" : "PeekChan"}</span>
+                      {entry.mood && (
+                        <span className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
+                          mood:{entry.mood}
+                        </span>
+                      )}
+                      {entry.model && (
+                        <span
+                          className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                            isDark
+                              ? "bg-slate-800/70 text-slate-400"
+                              : "bg-slate-100 text-slate-600"
+                          }`}
+                        >
+                          {entry.model}
+                        </span>
+                      )}
+                      <span className="ml-auto text-[11px] text-slate-500">{timeLabel}</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyMessage(entry.id, entry.text)}
+                        title="Copy message"
+                        className={`rounded-md p-1 transition ${
+                          isDark
+                            ? "text-slate-500 hover:bg-slate-800 hover:text-sky-300"
+                            : "text-slate-400 hover:bg-slate-100 hover:text-sky-600"
+                        }`}
+                      >
+                        {copiedId === entry.id ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                      </button>
+                    </div>
+                    <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap">
+                      {entry.text}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : filteredAudit.length === 0 ? (
+        <div
+          className={`flex flex-col items-center justify-center rounded-2xl border py-16 text-center ${cardBg}`}
+        >
+          <Activity className="h-10 w-10 text-slate-500" />
+          <p className="mt-3 text-sm font-medium">
+            {auditEntries.length === 0
+              ? "No Computer-Use actions recorded yet"
+              : "No matching audit entries"}
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            {auditEntries.length === 0
+              ? "Every desktop observation, click, keystroke, confirmation, and kill-switch event is audited here."
+              : "Try a different search keyword."}
+          </p>
+        </div>
+      ) : (
+        <div
+          className={`divide-y rounded-2xl border ${cardBg} ${
+            isDark ? "divide-slate-800/70" : "divide-slate-200"
+          }`}
+        >
+          {[...filteredAudit].reverse().map((item) => {
+            const statusClass =
+              item.status === "executed"
+                ? "bg-emerald-500/15 text-emerald-400"
+                : item.status === "denied" || item.status === "blocked"
+                  ? "bg-amber-500/15 text-amber-400"
+                  : "bg-rose-500/15 text-rose-400";
+            const riskClass =
+              item.risk_level === "critical"
+                ? "bg-rose-500/15 text-rose-300"
+                : item.risk_level === "destructive"
+                  ? "bg-amber-500/15 text-amber-300"
+                  : item.risk_level === "low"
+                    ? "bg-sky-500/15 text-sky-300"
+                    : "bg-slate-700/60 text-slate-300";
+
+            return (
+              <div key={item.id} className="space-y-1.5 p-4 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-semibold text-indigo-400">{item.tool_name}</span>
+                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${statusClass}`}>
+                    {item.status}
+                  </span>
+                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] uppercase ${riskClass}`}>
+                    {item.risk_level.replace("_", " ")}
+                  </span>
+                  <span className="rounded-md bg-slate-800/60 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                    {item.confirmation}
+                  </span>
+                  {item.duration_ms > 0 && (
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {item.duration_ms}ms
+                    </span>
+                  )}
+                  <span className="ml-auto text-[11px] text-slate-500">
+                    {formatTimestamp(item.timestamp)}
+                  </span>
+                </div>
+
+                <p className="text-sm font-medium">{item.summary}</p>
+                {item.result_preview && (
+                  <p className="text-xs text-slate-400">{item.result_preview}</p>
+                )}
+                {item.arguments_json && item.arguments_json !== "{}" && (
+                  <div className="pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedAuditId((prev) => (prev === item.id ? null : item.id))
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:underline"
+                    >
+                      {expandedAuditId === item.id ? (
+                        <ChevronDown className="h-3 w-3" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3" />
+                      )}
+                      <span>{expandedAuditId === item.id ? "Hide arguments" : "Inspect arguments"}</span>
+                    </button>
+                    {expandedAuditId === item.id && (
+                      <pre
+                        className={`mt-1.5 overflow-x-auto rounded-lg border p-2 font-mono text-[11px] ${
+                          isDark
+                            ? "border-slate-800 bg-slate-950/80 text-slate-300"
+                            : "border-slate-200 bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        {item.arguments_json}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatTimestamp(iso: string): string {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
