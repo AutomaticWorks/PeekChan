@@ -44,6 +44,13 @@ pub fn update_config(
 
     *lock_unpoisoned(&state.config) = sanitized.clone();
 
+    if sanitized.mode == AppMode::ChatOnly
+        || sanitized.mode != prev.mode
+        || sanitized.safety.confirmation_tier != prev.safety.confirmation_tier
+    {
+        state.computer_use.clear_session_allowlist();
+    }
+
     if sanitized.overlay.avatar_size != prev.overlay.avatar_size {
         let _ = windows::sync_overlay_window_size(&app, sanitized.overlay.avatar_size);
     }

@@ -20,9 +20,11 @@ use crate::computer_use::accessibility::{
 };
 use crate::computer_use::input::{
     clipboard_read_text, clipboard_write_text, detect_mouse_grab, execute_keyboard_action,
-    execute_mouse_action, get_cursor_position, open_app_or_url_safe, release_all_modifiers,
-    run_shell_command_checked, KeyboardActionParams, MouseActionParams, MOUSE_GRAB_THRESHOLD_PX,
+    execute_mouse_action, get_cursor_position, open_app_or_url_safe, parse_enigo_key,
+    release_all_modifiers, run_shell_command_checked, KeyboardActionParams, MouseActionParams,
+    MOUSE_GRAB_THRESHOLD_PX,
 };
+use enigo::Key;
 use crate::computer_use::screen::{
     capture_active_monitor, current_monitor_transform, CoordinateTransform, DEFAULT_JPEG_QUALITY,
     DEFAULT_MAX_SCREENSHOT_EDGE,
@@ -409,7 +411,7 @@ impl ComputerUseManager {
                         tool_name: tool_name.to_string(),
                         summary: summarize_tool_call(tool_name, &args),
                         arguments_json: compact_json(&args),
-                        risk_level: classify_risk(tool_name, &args),
+                        risk_level: classify_risk_with_safety(tool_name, &args, safety),
                         confirmation: "blocked".to_string(),
                         status: "blocked".to_string(),
                         result_preview: reason.clone(),
@@ -422,7 +424,10 @@ impl ComputerUseManager {
                     aborted_by_user: false,
                 };
             }
-            PolicyVerdict::Allow => (classify_risk(tool_name, &args), "auto".to_string()),
+            PolicyVerdict::Allow => (
+                classify_risk_with_safety(tool_name, &args, safety),
+                "auto".to_string(),
+            ),
             PolicyVerdict::NeedsConfirmation {
                 risk,
                 title,
@@ -1114,7 +1119,7 @@ pub fn evaluate_tool_policy(
         };
     }
 
-    let risk = classify_risk(tool_name, args);
+    let risk = classify_risk_with_safety(tool_name, args, safety);
     let session_key = format!("tool:{}", tool_name);
 
     // Pure observation & wait never require confirmation
@@ -1122,12 +1127,16 @@ pub fn evaluate_tool_policy(
         return PolicyVerdict::Allow;
     }
 
+    // Destructive and Critical actions must never be auto-approved via a session allowlist.
+    // This prevents both blanket session bypasses on dangerous tools (e.g. `open_app_or_url`)
+    // and risk-tier privilege escalation where allowing benign `keyboard_action` typing for the
+    // session would silently authorize destructive hotkeys/commands on the same tool.
+    let is_high_risk = matches!(risk, ActionRiskLevel::Destructive | ActionRiskLevel::Critical);
+    let session_bypassed = !is_high_risk && session_allowlist.contains(&session_key);
+
     let needs_prompt = match safety.confirmation_tier {
-        SafetyConfirmationTier::AskBeforeEveryAction => !session_allowlist.contains(&session_key),
-        SafetyConfirmationTier::AskOnDestructive => {
-            matches!(risk, ActionRiskLevel::Destructive | ActionRiskLevel::Critical)
-                && !session_allowlist.contains(&session_key)
-        }
+        SafetyConfirmationTier::AskBeforeEveryAction => !session_bypassed,
+        SafetyConfirmationTier::AskOnDestructive => is_high_risk,
         SafetyConfirmationTier::Autonomous => false,
     };
 
@@ -1139,11 +1148,69 @@ pub fn evaluate_tool_policy(
             description,
             detail,
             session_key,
-            allow_session: true,
+            allow_session: !is_high_risk,
         }
     } else {
         PolicyVerdict::Allow
     }
+}
+
+fn matches_text_pattern(lower: &str, normalized: &str, pattern: &str) -> bool {
+    let trailing_ws = pattern.ends_with(char::is_whitespace);
+    let trimmed = pattern.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let raw_pat = if trailing_ws {
+        format!("{} ", trimmed)
+    } else {
+        trimmed
+    };
+    let mut norm_pat = normalize_shell_for_blocklist(&raw_pat);
+    if trailing_ws && !norm_pat.is_empty() {
+        norm_pat.push(' ');
+    }
+    lower.contains(&raw_pat) || (!norm_pat.is_empty() && normalized.contains(&norm_pat))
+}
+
+fn classify_risk_with_safety(
+    tool_name: &str,
+    args: &Value,
+    safety: &SafetyConfig,
+) -> ActionRiskLevel {
+    let base = classify_risk(tool_name, args);
+    if base != ActionRiskLevel::Low || tool_name != "keyboard_action" {
+        return base;
+    }
+    let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if action == "type_text" {
+        let text_lower = args
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let text_normalized = normalize_shell_for_blocklist(&text_lower);
+        if safety
+            .blocked_shell_patterns
+            .iter()
+            .any(|pattern| matches_text_pattern(&text_lower, &text_normalized, pattern))
+        {
+            return ActionRiskLevel::Destructive;
+        }
+    }
+    base
+}
+
+fn parse_normalized_keys(raw_keys: &[String]) -> Vec<Key> {
+    raw_keys
+        .iter()
+        .filter_map(|k| parse_enigo_key(k).ok())
+        .collect()
 }
 
 pub fn classify_risk(tool_name: &str, args: &Value) -> ActionRiskLevel {
@@ -1157,42 +1224,57 @@ pub fn classify_risk(tool_name: &str, args: &Value) -> ActionRiskLevel {
             let action = args
                 .get("action")
                 .and_then(|v| v.as_str())
-                .unwrap_or("");
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
             if action == "hotkey" {
-                let keys: Vec<String> = args
+                let raw_keys: Vec<String> = args
                     .get("keys")
                     .and_then(|v| v.as_array())
                     .map(|arr| {
                         arr.iter()
-                            .filter_map(|v| v.as_str().map(|s| s.to_ascii_lowercase()))
+                            .filter_map(|v| v.as_str().map(str::to_string))
                             .collect()
                     })
                     .unwrap_or_default();
-                let chord = keys.join("+");
-                let destructive_chord = keys.iter().any(|k| k == "delete" || k == "del")
-                    || chord.contains("alt+f4")
-                    || chord.contains("cmd+q")
-                    || chord.contains("command+q")
-                    || chord.contains("ctrl+w")
-                    || chord.contains("cmd+w")
-                    || chord.contains("ctrl+q")
-                    || chord.contains("ctrl+alt+del");
-                if destructive_chord {
+                let parsed = parse_normalized_keys(&raw_keys);
+                let has = |target: Key| parsed.contains(&target);
+
+                let has_delete = has(Key::Delete);
+                let has_alt_f4 = has(Key::Alt) && has(Key::F4);
+                let has_close_or_quit = (has(Key::Meta) || has(Key::Control))
+                    && (has(Key::Unicode('q')) || has(Key::Unicode('w')));
+                let has_os_launcher =
+                    has(Key::Meta) && (has(Key::Unicode('r')) || has(Key::Unicode('x')));
+                let has_force_quit = has(Key::Meta) && has(Key::Alt) && has(Key::Escape);
+
+                if has_delete
+                    || has_alt_f4
+                    || has_close_or_quit
+                    || has_os_launcher
+                    || has_force_quit
+                {
                     return ActionRiskLevel::Destructive;
                 }
             } else if action == "key_press" {
-                let has_delete = args
+                // Mirror `execute_keyboard_action`: fall back to `text` when `keys` is absent/empty
+                let keys_arr: Vec<String> = args
                     .get("keys")
                     .and_then(|v| v.as_array())
                     .map(|arr| {
-                        arr.iter().any(|v| {
-                            v.as_str()
-                                .map(|s| matches!(s.to_ascii_lowercase().as_str(), "delete" | "del"))
-                                .unwrap_or(false)
-                        })
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
                     })
-                    .unwrap_or(false);
-                if has_delete {
+                    .unwrap_or_default();
+                let effective_keys: Vec<String> = if !keys_arr.is_empty() {
+                    keys_arr
+                } else if let Some(single) = args.get("text").and_then(|v| v.as_str()) {
+                    vec![single.to_string()]
+                } else {
+                    Vec::new()
+                };
+                if parse_normalized_keys(&effective_keys).contains(&Key::Delete) {
                     return ActionRiskLevel::Destructive;
                 }
             } else if action == "type_text" {
@@ -1201,13 +1283,19 @@ pub fn classify_risk(tool_name: &str, args: &Value) -> ActionRiskLevel {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                if lower.contains("rm -rf")
-                    || lower.contains("del /")
-                    || lower.contains("sudo ")
-                    || lower.contains("format ")
-                    || lower.contains("drop table")
-                    || lower.contains("shutdown")
-                {
+                let normalized = normalize_shell_for_blocklist(&lower);
+                const DESTRUCTIVE_TEXT_PATTERNS: &[&str] = &[
+                    "rm -rf",
+                    "del /",
+                    "sudo ",
+                    "format ",
+                    "drop table",
+                    "shutdown",
+                ];
+                let matches_destructive = DESTRUCTIVE_TEXT_PATTERNS
+                    .iter()
+                    .any(|pat| matches_text_pattern(&lower, &normalized, pat));
+                if matches_destructive {
                     return ActionRiskLevel::Destructive;
                 }
             }
@@ -1713,6 +1801,203 @@ mod tests {
             ),
             PolicyVerdict::Allow
         );
+    }
+
+    #[test]
+    fn destructive_keyboard_actions_cannot_bypass_confirmation_via_order_aliases_text_or_obfuscation()
+    {
+        let mut safety = SafetyConfig::default(); // AskOnDestructive
+        safety.blocked_shell_patterns.push("kubectl delete".into());
+        let allowlist = HashSet::new();
+
+        // Reordered keys, modifier aliases, whitespace, and OS run/launcher chords
+        for hotkey_keys in [
+            vec!["f4", "alt"],
+            vec!["lalt", "f4"],
+            vec!["ralt", "f4"],
+            vec!["option", "f4"],
+            vec![" alt ", " f4 "],
+            vec!["q", "cmd"],
+            vec!["command", "q"],
+            vec!["meta", "q"],
+            vec!["control", "w"],
+            vec!["lctrl", "q"],
+            vec!["w", "rctrl"],
+            vec!["del", "alt", "ctrl"],
+            vec!["shift", "delete"],
+            vec!["win", "r"],
+            vec!["super", "r"],
+            vec!["windows", "x"],
+            vec!["cmd", "option", "esc"],
+        ] {
+            let args = json!({ "action": "hotkey", "keys": hotkey_keys });
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "keyboard_action",
+                        &args,
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Destructive,
+                        allow_session: false,
+                        ..
+                    }
+                ),
+                "Expected Destructive confirmation (allow_session=false) for hotkey: {:?}",
+                args
+            );
+        }
+
+        // key_press via `text` fallback (supported by execute_keyboard_action) or padded `keys`
+        for kp_args in [
+            json!({ "action": "key_press", "text": "delete" }),
+            json!({ "action": "key_press", "text": " DEL " }),
+            json!({ "action": "key_press", "keys": [" Delete "] }),
+        ] {
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "keyboard_action",
+                        &kp_args,
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Destructive,
+                        allow_session: false,
+                        ..
+                    }
+                ),
+                "Expected Destructive confirmation for key_press: {:?}",
+                kp_args
+            );
+        }
+
+        // Obfuscated destructive type_text and custom blocked_shell_patterns
+        for dangerous_text in [
+            "rm   -rf /tmp/data",
+            "r''m -rf /tmp/data",
+            "de^l /s C:\\temp",
+            "sudo\tchmod 777 /etc/passwd",
+            "for^mat C:",
+            "shut\"\"down /s /t 0",
+            "kubectl   delete pod prod-api",
+        ] {
+            let args = json!({ "action": "type_text", "text": dangerous_text });
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "keyboard_action",
+                        &args,
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Destructive,
+                        allow_session: false,
+                        ..
+                    }
+                ),
+                "Expected Destructive confirmation for type_text: {:?}",
+                dangerous_text
+            );
+        }
+
+        // Benign typing (including words containing "format" or "sudo" as substrings) stays Low
+        for safe_text in [
+            "Please check the JSON formatting and information!",
+            "Here is some pseudocode for the algorithm.",
+        ] {
+            let args = json!({ "action": "type_text", "text": safe_text });
+            assert_eq!(
+                evaluate_tool_policy(
+                    "keyboard_action",
+                    &args,
+                    AppMode::ComputerUse,
+                    &safety,
+                    &allowlist
+                ),
+                PolicyVerdict::Allow,
+                "Expected benign prose to remain Low risk: {:?}",
+                safe_text
+            );
+        }
+    }
+
+    #[test]
+    fn session_allowlist_cannot_escalate_low_approval_to_destructive_actions() {
+        let mut session_allowed = HashSet::new();
+        session_allowed.insert("tool:keyboard_action".to_string());
+        session_allowed.insert("tool:open_app_or_url".to_string());
+        session_allowed.insert("tool:clipboard_write".to_string());
+
+        for tier in [
+            SafetyConfirmationTier::AskBeforeEveryAction,
+            SafetyConfirmationTier::AskOnDestructive,
+        ] {
+            let safety = SafetyConfig {
+                confirmation_tier: tier,
+                ..Default::default()
+            };
+
+            // Benign keyboard typing is allowed via session allowlist
+            assert_eq!(
+                evaluate_tool_policy(
+                    "keyboard_action",
+                    &json!({"action": "type_text", "text": "hello world"}),
+                    AppMode::ComputerUse,
+                    &safety,
+                    &session_allowed
+                ),
+                PolicyVerdict::Allow
+            );
+
+            // Destructive actions on the SAME tool or high-risk tools MUST STILL prompt with allow_session=false
+            for (tool, args) in [
+                (
+                    "keyboard_action",
+                    json!({"action": "hotkey", "keys": ["alt", "f4"]}),
+                ),
+                (
+                    "keyboard_action",
+                    json!({"action": "type_text", "text": "rm -rf /"}),
+                ),
+                (
+                    "open_app_or_url",
+                    json!({"target": "powershell.exe"}),
+                ),
+                (
+                    "clipboard_write",
+                    json!({"text": "sensitive override"}),
+                ),
+            ] {
+                assert!(
+                    matches!(
+                        evaluate_tool_policy(
+                            tool,
+                            &args,
+                            AppMode::ComputerUse,
+                            &safety,
+                            &session_allowed
+                        ),
+                        PolicyVerdict::NeedsConfirmation {
+                            risk: ActionRiskLevel::Destructive,
+                            allow_session: false,
+                            ..
+                        }
+                    ),
+                    "Expected Destructive confirmation despite session allowlist for {:?} {} {}",
+                    tier,
+                    tool,
+                    args
+                );
+            }
+        }
     }
 
     #[test]
