@@ -229,7 +229,10 @@ pub fn parse_enigo_key(raw: &str) -> Result<Key, String> {
         "esc" | "escape" => Key::Escape,
         "backspace" | "bksp" => Key::Backspace,
         "del" | "delete" => Key::Delete,
+        #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
         "ins" | "insert" => Key::Insert,
+        #[cfg(target_os = "macos")]
+        "ins" | "insert" => Key::Help,
         "up" | "arrowup" | "uparrow" => Key::UpArrow,
         "down" | "arrowdown" | "downarrow" => Key::DownArrow,
         "left" | "arrowleft" | "leftarrow" => Key::LeftArrow,

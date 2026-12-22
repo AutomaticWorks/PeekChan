@@ -51,7 +51,7 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev \
             libasound2-dev libudev-dev \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-shm0-dev \
-            libpipewire-0.3-dev libclang-dev \
+            libpipewire-0.3-dev libclang-dev libgbm-dev \
             libxdo-dev libxtst-dev libx11-dev \
             libsecret-1-dev
 
