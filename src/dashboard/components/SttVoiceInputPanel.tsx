@@ -3,6 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   Activity,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   Download,
   FolderPlus,
@@ -75,6 +77,7 @@ export function SttVoiceInputPanel() {
   const [confirmDeleteModelId, setConfirmDeleteModelId] = useState<string | null>(
     null,
   );
+  const [showVadTuning, setShowVadTuning] = useState(false);
 
   // HTTP STT API Key state
   const [httpKeyStatus, setHttpKeyStatus] = useState<NamedSecretStatus | null>(
@@ -324,6 +327,8 @@ export function SttVoiceInputPanel() {
   ];
 
   const isTranscribing = sttState?.state === "transcribing";
+  const vadExpanded =
+    showVadTuning || config.voice.stt_mode === "hands_free_vad";
 
   return (
     <div className="space-y-4">
@@ -331,14 +336,9 @@ export function SttVoiceInputPanel() {
       <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="flex items-center gap-2 text-base font-bold">
-              <Mic className="h-4 w-4 text-sky-400" />
-              <span>Voice Input (Local STT & Silero VAD)</span>
-            </h3>
+            <h3 className="text-sm font-semibold">Voice Input Engine</h3>
             <p className="text-xs text-slate-400">
-              16 kHz native microphone capture via cpal, local SenseVoice / Whisper ONNX
-              recognition, Push-to-Talk global shortcut, and Hands-Free Silero VAD with
-              automatic TTS echo suppression.
+              Local SenseVoice / Whisper speech recognition with Push-to-Talk or Hands-Free VAD.
             </p>
           </div>
           {sttState && sttState.state !== "idle" && (
@@ -654,110 +654,115 @@ export function SttVoiceInputPanel() {
               )}
             </div>
 
-            {/* Silero VAD Sensitivity & Echo Suppression Settings */}
-            <div className={`space-y-3 rounded-xl border p-4 ${subCardBg}`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Radio className="h-4 w-4 text-emerald-400" />
-                  <div>
-                    <span className="text-xs font-semibold">
-                      Silero VAD & Echo Suppression
-                    </span>
-                    <p className="text-[11px] text-slate-400">
-                      Trims silence in Push-to-Talk and powers Hands-Free listening (auto-mutes
-                      mic while PeekChan speaks to prevent echo loops).
-                    </p>
-                  </div>
-                </div>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    vadModel?.installed
-                      ? "bg-emerald-500/15 text-emerald-400"
-                      : "bg-amber-500/15 text-amber-300"
-                  }`}
-                >
-                  {vadModel?.installed ? "Silero VAD Ready" : "Silero VAD Not Downloaded"}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-400">VAD Speech Threshold</span>
-                    <span className="font-mono text-sky-400">
-                      {config.voice.vad_threshold.toFixed(2)}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.15}
-                    max={0.9}
-                    step={0.05}
-                    value={config.voice.vad_threshold}
-                    onChange={(e) =>
-                      void patchConfig((c) => ({
-                        ...c,
-                        voice: { ...c.voice, vad_threshold: Number(e.target.value) },
-                      }))
-                    }
-                    className="mt-2 w-full accent-sky-500"
-                  />
-                  <p className="mt-0.5 text-[10px] text-slate-500">
-                    Lower = more sensitive (quiet rooms). Higher = stricter noise rejection.
-                  </p>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-400">End-of-Speech Silence</span>
-                    <span className="font-mono text-sky-400">
-                      {config.voice.vad_min_silence_ms} ms
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={300}
-                    max={2000}
-                    step={50}
-                    value={config.voice.vad_min_silence_ms}
-                    onChange={(e) =>
-                      void patchConfig((c) => ({
-                        ...c,
-                        voice: {
-                          ...c.voice,
-                          vad_min_silence_ms: Number(e.target.value),
-                        },
-                      }))
-                    }
-                    className="mt-2 w-full accent-sky-500"
-                  />
-                  <p className="mt-0.5 text-[10px] text-slate-500">
-                    How long to wait after you pause before sending your spoken message.
-                  </p>
-                </div>
-              </div>
-
-              {config.voice.stt_mode === "hands_free_vad" && (
-                <label
-                  className={`inline-flex cursor-pointer items-center gap-2.5 text-xs ${
-                    isDark ? "text-slate-300" : "text-slate-700"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={config.voice.vad_enabled}
-                    onChange={(e) =>
-                      void patchConfig((c) => ({
-                        ...c,
-                        voice: { ...c.voice, vad_enabled: e.target.checked },
-                      }))
-                    }
-                    className="h-4 w-4 rounded accent-sky-500"
-                  />
-                  <span>
-                    Auto-start Hands-Free Silero VAD when launching PeekChan overlay
+            {/* Silero VAD Sensitivity & Echo Suppression Settings (collapsible in PTT mode) */}
+            <div className={`rounded-xl border ${subCardBg}`}>
+              <button
+                type="button"
+                onClick={() => setShowVadTuning((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <Radio className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="text-xs font-semibold">Silero VAD &amp; Echo Suppression</span>
+                  <span className="truncate text-[11px] text-slate-400">
+                    {vadModel?.installed ? "Ready" : "Not downloaded"} &bull; Threshold{" "}
+                    {config.voice.vad_threshold.toFixed(2)} &bull; {config.voice.vad_min_silence_ms}
+                    ms silence
                   </span>
-                </label>
+                </div>
+                {vadExpanded ? (
+                  <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                )}
+              </button>
+
+              {vadExpanded && (
+                <div
+                  className={`space-y-3 border-t p-4 ${
+                    isDark ? "border-slate-800/80" : "border-slate-200"
+                  }`}
+                >
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <div className="flex items-center justify-between text-xs font-medium">
+                        <span className="text-slate-400">VAD Speech Threshold</span>
+                        <span className="font-mono text-sky-400">
+                          {config.voice.vad_threshold.toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={0.9}
+                        step={0.05}
+                        value={config.voice.vad_threshold}
+                        onChange={(e) =>
+                          void patchConfig((c) => ({
+                            ...c,
+                            voice: { ...c.voice, vad_threshold: Number(e.target.value) },
+                          }))
+                        }
+                        className="mt-2 w-full accent-sky-500"
+                      />
+                      <p className="mt-0.5 text-[10px] text-slate-500">
+                        Lower = more sensitive. Higher = stricter noise rejection.
+                      </p>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-xs font-medium">
+                        <span className="text-slate-400">End-of-Speech Silence</span>
+                        <span className="font-mono text-sky-400">
+                          {config.voice.vad_min_silence_ms} ms
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={300}
+                        max={2000}
+                        step={50}
+                        value={config.voice.vad_min_silence_ms}
+                        onChange={(e) =>
+                          void patchConfig((c) => ({
+                            ...c,
+                            voice: {
+                              ...c.voice,
+                              vad_min_silence_ms: Number(e.target.value),
+                            },
+                          }))
+                        }
+                        className="mt-2 w-full accent-sky-500"
+                      />
+                      <p className="mt-0.5 text-[10px] text-slate-500">
+                        Pause duration before sending your spoken message.
+                      </p>
+                    </div>
+                  </div>
+
+                  {config.voice.stt_mode === "hands_free_vad" && (
+                    <label
+                      className={`inline-flex cursor-pointer items-center gap-2.5 text-xs ${
+                        isDark ? "text-slate-300" : "text-slate-700"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={config.voice.vad_enabled}
+                        onChange={(e) =>
+                          void patchConfig((c) => ({
+                            ...c,
+                            voice: { ...c.voice, vad_enabled: e.target.checked },
+                          }))
+                        }
+                        className="h-4 w-4 rounded accent-sky-500"
+                      />
+                      <span>
+                        Auto-start Hands-Free Silero VAD when launching PeekChan overlay
+                      </span>
+                    </label>
+                  )}
+                </div>
               )}
             </div>
           </>
@@ -870,29 +875,26 @@ export function SttVoiceInputPanel() {
         <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold">
-                Local STT &amp; Silero VAD Model Manager (SHA-256 Checked)
-              </h3>
+              <h3 className="text-sm font-semibold">Local STT &amp; VAD Models</h3>
               <p className="text-xs text-slate-400">
-                Download SenseVoice (ultra-fast EN/ZH/JA/KO/YUE), Whisper (90+ languages
-                including Vietnamese), and Silero VAD (~2 MB).
+                Downloaded on-demand with SHA-256 verification.
               </p>
             </div>
             <button
               type="button"
               onClick={() => void handleImportCustomAsr()}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                 isDark
                   ? "border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
                   : "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100"
               }`}
             >
-              <FolderPlus className="h-4 w-4" />
-              <span>Import Custom ASR Folder</span>
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>Import ASR Folder</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3">
+          <div className="grid grid-cols-1 gap-2.5">
             {[...asrModels, ...(vadModel ? [vadModel] : [])].map((model) => {
               const isActive = !model.is_vad && config.voice.stt_model_id === model.id;
               const progress = downloads[model.id];
@@ -905,83 +907,46 @@ export function SttVoiceInputPanel() {
               return (
                 <div
                   key={model.id}
-                  className={`rounded-xl border p-4 transition ${
+                  className={`rounded-xl border p-3.5 transition ${
                     isActive
-                      ? "border-sky-500/60 bg-sky-500/8"
+                      ? "border-sky-500/50 bg-sky-500/8"
                       : model.is_vad && model.installed
-                        ? "border-emerald-500/35 bg-emerald-500/5"
+                        ? "border-emerald-500/30 bg-emerald-500/5"
                         : subCardBg
                   }`}
                 >
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="space-y-1.5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold">{model.name}</span>
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                            isDark
-                              ? "bg-slate-800 text-slate-300"
-                              : "bg-slate-200 text-slate-700"
-                          }`}
-                        >
-                          {model.is_vad ? "VAD" : model.family}
-                        </span>
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                            isDark
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-emerald-100 text-emerald-700"
-                          }`}
-                        >
-                          {model.license_name}
-                        </span>
-                        <span className="text-[11px] text-slate-400">
-                          ~{model.size_mb} MB
-                        </span>
+                        {isActive && (
+                          <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
+                            Active
+                          </span>
+                        )}
                         {model.installed && (
                           <span
                             title={
                               model.verified_sha256
-                                ? `SHA-256: ${model.verified_sha256}`
+                                ? `Installed & verified (SHA-256: ${model.verified_sha256})`
                                 : "Installed locally"
                             }
-                            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                              isDark
-                                ? "bg-emerald-500/15 text-emerald-400"
-                                : "bg-emerald-100 text-emerald-700"
-                            }`}
+                            className="inline-flex items-center text-emerald-400"
                           >
-                            <ShieldCheck className="h-3 w-3" />
-                            {model.expected_sha256 && model.verified_sha256
-                              ? "SHA-256 Verified"
-                              : model.verified_sha256
-                                ? `SHA-256 ${model.verified_sha256.slice(0, 8)}…`
-                                : "Installed"}
-                          </span>
-                        )}
-                        {isActive && (
-                          <span className="rounded-md bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                            ACTIVE
+                            <ShieldCheck className="h-3.5 w-3.5" />
                           </span>
                         )}
                       </div>
 
-                      <p className="text-xs text-slate-400">{model.description}</p>
+                      <p className="text-[11px] text-slate-400">
+                        <span className="uppercase">{model.is_vad ? "VAD" : model.family}</span>{" "}
+                        &bull; ~{model.size_mb} MB &bull; {model.license_name}
+                        {model.languages.length > 0 && (
+                          <> &bull; {model.languages.join(", ")}</>
+                        )}
+                      </p>
 
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {model.languages.map((lang) => (
-                          <span
-                            key={lang}
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                              isDark
-                                ? "bg-slate-800/90 text-slate-300"
-                                : "bg-slate-200 text-slate-700"
-                            }`}
-                          >
-                            {lang}
-                          </span>
-                        ))}
-                      </div>
+                      <p className="text-xs text-slate-400/90">{model.description}</p>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">

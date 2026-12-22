@@ -9,6 +9,7 @@ interface MiniChatInputProps {
   micLevel?: number;
   pttShortcut?: string;
   streaming?: boolean;
+  showMicButton?: boolean;
   onSubmit: (text: string) => void;
   onAbort?: () => void;
   onTalkPointerDown: () => void;
@@ -23,6 +24,7 @@ export function MiniChatInput({
   micLevel = 0,
   pttShortcut = "Alt+V",
   streaming = false,
+  showMicButton = true,
   onSubmit,
   onAbort,
   onTalkPointerDown,
@@ -55,40 +57,42 @@ export function MiniChatInput({
       }}
       className="flex w-full max-w-[330px] items-center gap-1.5 rounded-2xl border border-sky-400/35 bg-slate-900/95 px-2.5 py-1.5 shadow-2xl shadow-slate-950/70 backdrop-blur-xl"
     >
-      <button
-        type="button"
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onTalkPointerDown();
-        }}
-        onPointerUp={(e) => {
-          e.stopPropagation();
-          onTalkPointerUp();
-        }}
-        title={
-          listening
-            ? "Release or click to transcribe"
-            : `Hold/click to talk (or press ${pttShortcut})`
-        }
-        style={
-          listening
-            ? {
-                boxShadow: `0 0 ${Math.round(6 + micLevel * 14)}px rgba(244, 63, 94, ${
-                  0.45 + micLevel * 0.45
-                })`,
-              }
-            : undefined
-        }
-        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition ${
-          listening
-            ? "bg-rose-500 text-white"
-            : vadActive
-              ? "bg-emerald-500/85 text-white"
-              : "text-slate-300 hover:bg-slate-800 hover:text-sky-300"
-        }`}
-      >
-        <Mic className="h-3.5 w-3.5" />
-      </button>
+      {showMicButton && (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onTalkPointerDown();
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            onTalkPointerUp();
+          }}
+          title={
+            listening
+              ? "Release or click to transcribe"
+              : `Hold/click to talk (or press ${pttShortcut})`
+          }
+          style={
+            listening
+              ? {
+                  boxShadow: `0 0 ${Math.round(6 + micLevel * 14)}px rgba(244, 63, 94, ${
+                    0.45 + micLevel * 0.45
+                  })`,
+                }
+              : undefined
+          }
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition ${
+            listening
+              ? "bg-rose-500 text-white"
+              : vadActive
+                ? "bg-emerald-500/85 text-white"
+                : "text-slate-300 hover:bg-slate-800 hover:text-sky-300"
+          }`}
+        >
+          <Mic className="h-3.5 w-3.5" />
+        </button>
+      )}
 
       <input
         ref={inputRef}

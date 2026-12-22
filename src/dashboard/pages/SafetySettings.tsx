@@ -199,13 +199,12 @@ export function SafetySettings() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Computer Use & Safety Guardrails</h2>
+          <h2 className="text-xl font-bold tracking-tight">Computer Use &amp; Safety</h2>
           <p className="text-sm text-slate-400">
-            Configure ReAct desktop control permissions, inline confirmation tiers, shell command
-            rules, and emergency kill-switch protections.
+            Desktop control permissions, confirmation tiers, shell guardrails, and kill-switch.
           </p>
         </div>
 
@@ -219,7 +218,7 @@ export function SafetySettings() {
           }`}
         >
           <OctagonX className="h-4 w-4" />
-          <span>Emergency Stop Now</span>
+          <span>Emergency Stop</span>
         </button>
       </div>
 
@@ -227,37 +226,43 @@ export function SafetySettings() {
       <div className={`space-y-5 rounded-2xl border p-5 ${cardBg}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold">Active Operating Mode</p>
+            <p className="text-sm font-semibold">Operating Mode</p>
             <p className="text-xs text-slate-400">
-              PeekChan defaults to Chat-Only Mode with zero mouse/keyboard tools exposed.
+              Chat-Only exposes no mouse or keyboard tools.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div
+            className={`inline-flex rounded-xl border p-1 ${
+              isDark
+                ? "border-slate-800 bg-slate-950/60"
+                : "border-slate-200 bg-slate-100/80"
+            }`}
+          >
             <button
               type="button"
               onClick={() => void patchConfig((c) => ({ ...c, mode: "chat_only" }))}
-              className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 config.mode === "chat_only"
-                  ? "border-sky-500 bg-sky-500/15 text-sky-400"
-                  : isDark
-                    ? "border-slate-700 text-slate-400 hover:bg-slate-800"
-                    : "border-slate-300 text-slate-600 hover:bg-slate-100"
+                  ? isDark
+                    ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30"
+                    : "bg-white text-sky-700 shadow-xs ring-1 ring-slate-200"
+                  : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              Chat-Only Mode
+              Chat-Only
             </button>
             <button
               type="button"
               onClick={() => void patchConfig((c) => ({ ...c, mode: "computer_use" }))}
-              className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 config.mode === "computer_use"
-                  ? "border-indigo-500 bg-indigo-500/15 text-indigo-400"
-                  : isDark
-                    ? "border-slate-700 text-slate-400 hover:bg-slate-800"
-                    : "border-slate-300 text-slate-600 hover:bg-slate-100"
+                  ? isDark
+                    ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/30"
+                    : "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200"
+                  : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              Computer-Use Mode
+              Computer Use
             </button>
           </div>
         </div>
@@ -338,32 +343,22 @@ export function SafetySettings() {
         </div>
 
         {/* Emergency Kill-Switch & Mouse-Grab Abort */}
-        <div
-          className={`space-y-3 rounded-xl border p-4 text-xs ${
-            isDark
-              ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
-              : "border-amber-300 bg-amber-50 text-amber-900"
-          }`}
-        >
+        <div className={`space-y-3 rounded-xl border p-4 text-xs ${subCardBg}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              className={`flex items-center gap-2 font-semibold ${
-                isDark ? "text-amber-300" : "text-amber-800"
-              }`}
-            >
-              <ShieldAlert className="h-4 w-4 shrink-0" />
-              <span>Emergency Kill-Switch &amp; Mouse-Grab Protection</span>
+            <div className="flex items-center gap-2 font-semibold">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+              <span>Emergency Kill-Switch</span>
             </div>
             {shortcutStatus && (
               <span
                 className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                   shortcutStatus.kill_switch_registered
                     ? isDark
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : "bg-emerald-100 text-emerald-800"
+                      ? "bg-emerald-500/15 text-emerald-400"
+                      : "bg-emerald-100 text-emerald-700"
                     : isDark
-                      ? "bg-rose-500/20 text-rose-300"
-                      : "bg-rose-100 text-rose-800"
+                      ? "bg-rose-500/15 text-rose-400"
+                      : "bg-rose-100 text-rose-700"
                 }`}
               >
                 {shortcutStatus.kill_switch_registered
@@ -378,16 +373,12 @@ export function SafetySettings() {
               value={killDraft}
               onChange={(e) => setKillDraft(e.target.value)}
               placeholder="Ctrl+Shift+Escape"
-              className={`min-w-[200px] flex-1 rounded-xl border px-3 py-1.5 font-mono text-xs outline-none focus:border-amber-400 ${inputBg}`}
+              className={`min-w-[180px] flex-1 rounded-xl border px-3 py-1.5 font-mono text-xs outline-none focus:border-sky-500 ${inputBg}`}
             />
             <button
               type="button"
               onClick={() => void handleSaveKillSwitch()}
-              className={`rounded-xl px-3 py-1.5 font-semibold ring-1 transition ${
-                isDark
-                  ? "bg-amber-500/20 text-amber-200 ring-amber-400/35 hover:bg-amber-500/30"
-                  : "bg-amber-200/70 text-amber-900 ring-amber-400/60 hover:bg-amber-200"
-              }`}
+              className="rounded-xl bg-sky-500 px-3 py-1.5 font-semibold text-white transition hover:bg-sky-400"
             >
               Save Hotkey
             </button>
@@ -397,8 +388,8 @@ export function SafetySettings() {
               disabled={reregistering}
               className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-medium transition disabled:opacity-50 ${
                 isDark
-                  ? "border-amber-400/30 text-amber-200 hover:bg-amber-500/20"
-                  : "border-amber-400/60 text-amber-900 hover:bg-amber-100"
+                  ? "border-slate-700 text-slate-300 hover:bg-slate-800"
+                  : "border-slate-300 text-slate-700 hover:bg-slate-100"
               }`}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${reregistering ? "animate-spin" : ""}`} />
@@ -406,20 +397,11 @@ export function SafetySettings() {
             </button>
           </div>
 
-          <div
-            className={`flex items-start gap-2 text-[11px] ${
-              isDark ? "text-amber-200/85" : "text-amber-800"
-            }`}
-          >
-            <Hand
-              className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                isDark ? "text-amber-300" : "text-amber-700"
-              }`}
-            />
+          <div className="flex items-start gap-2 text-[11px] text-slate-400">
+            <Hand className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
             <p>
-              Pressing the kill-switch cancels the active task immediately, stops TTS, and releases
-              any held keys. Physically moving the mouse more than <strong>150px</strong> away from
-              PeekChan&apos;s last target also pauses the agent automatically.
+              Aborts tasks, stops voice, and releases held keys immediately. Moving your mouse more
+              than <strong>150px</strong> from PeekChan&apos;s last target also pauses automation.
             </p>
           </div>
         </div>
@@ -435,8 +417,9 @@ export function SafetySettings() {
             <div>
               <p className="text-sm font-semibold">Shell Command Tool (Opt-In)</p>
               <p className="text-xs text-slate-400">
-                Disabled by default. Even when enabled, non-allowlisted commands always require
-                explicit inline confirmation and blocked patterns are always rejected.
+                {config.safety.allow_shell_command
+                  ? "Enabled — non-allowlisted commands require confirmation and blocked patterns are always denied."
+                  : "Disabled by default. Toggle on to configure allowlisted prefixes and blocked patterns."}
               </p>
             </div>
           </div>
@@ -453,7 +436,8 @@ export function SafetySettings() {
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        {config.safety.allow_shell_command && (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {/* Allowed Prefixes */}
           <div className={`space-y-2.5 rounded-xl border p-3.5 ${subCardBg}`}>
             <p className="text-xs font-semibold text-emerald-400">
@@ -546,6 +530,7 @@ export function SafetySettings() {
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* OS Permissions Wizard & Vision Diagnostics */}

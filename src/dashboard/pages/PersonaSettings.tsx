@@ -57,13 +57,12 @@ export function PersonaSettings() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Personality & System Prompt</h2>
+          <h2 className="text-xl font-bold tracking-tight">Personality</h2>
           <p className="text-sm text-slate-400">
-            Customize how PeekChan speaks and behaves. Active character mood tags are injected
-            automatically.
+            Choose a preset or customize PeekChan&apos;s system prompt and language.
           </p>
         </div>
 

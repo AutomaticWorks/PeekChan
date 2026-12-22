@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Code2,
   Download,
   FlipHorizontal2,
@@ -11,6 +13,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Star,
   Trash2,
   Upload,
@@ -25,6 +28,7 @@ export function AvatarStudio() {
 
   const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
+  const [showOverlayControls, setShowOverlayControls] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [creatingPack, setCreatingPack] = useState(false);
   const [newPackName, setNewPackName] = useState("");
@@ -210,47 +214,51 @@ export function AvatarStudio() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Avatar & Mood Studio</h2>
+          <h2 className="text-xl font-bold tracking-tight">Avatar &amp; Moods</h2>
           <p className="text-sm text-slate-400">
-            Add 1 image or 50+ custom moods (PNG, WEBP, GIF, APNG). PeekChan’s LLM prompt adapts
-            automatically.
+            Manage character packs and expression sprites. Mood tags adapt automatically.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
             onClick={() => setCreatingPack((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-400"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-400"
           >
             <FolderPlus className="h-3.5 w-3.5" />
             <span>New Pack</span>
           </button>
           <button
+            type="button"
             onClick={handleImportPeekpack}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
+            title="Import .peekpack archive"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
               isDark
                 ? "border-slate-700 bg-slate-900 hover:bg-slate-800"
                 : "border-slate-300 bg-white hover:bg-slate-100"
             }`}
           >
             <Upload className="h-3.5 w-3.5" />
-            <span>Import .peekpack</span>
+            <span>Import</span>
           </button>
           <button
+            type="button"
             onClick={handleExportPeekpack}
             disabled={!currentPack}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition disabled:opacity-40 ${
+            title="Export active pack as .peekpack"
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
               isDark
                 ? "border-slate-700 bg-slate-900 hover:bg-slate-800"
                 : "border-slate-300 bg-white hover:bg-slate-100"
             }`}
           >
             <Download className="h-3.5 w-3.5" />
-            <span>Export .peekpack</span>
+            <span>Export</span>
           </button>
         </div>
       </div>
@@ -363,144 +371,169 @@ export function AvatarStudio() {
         })}
       </div>
 
-      {/* Overlay Appearance & Behavior Controls */}
-      <div className={`space-y-4 rounded-2xl border p-4 ${cardBg}`}>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-          <div>
-            <div className="flex items-center justify-between text-xs font-medium">
-              <span>Avatar Size</span>
-              <span className="font-mono text-sky-400">{config.overlay.avatar_size}px</span>
-            </div>
-            <input
-              type="range"
-              min={120}
-              max={420}
-              step={10}
-              value={config.overlay.avatar_size}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  overlay: { ...c.overlay, avatar_size: Number(e.target.value) },
-                }))
-              }
-              className="mt-2 w-full accent-sky-500"
-            />
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between text-xs font-medium">
-              <span>Opacity</span>
-              <span className="font-mono text-sky-400">
-                {Math.round(config.overlay.opacity * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={30}
-              max={100}
-              step={5}
-              value={Math.round(config.overlay.opacity * 100)}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  overlay: { ...c.overlay, opacity: Number(e.target.value) / 100 },
-                }))
-              }
-              className="mt-2 w-full accent-sky-500"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={() =>
-              void patchConfig((c) => ({
-                ...c,
-                overlay: { ...c.overlay, flip_horizontal: !c.overlay.flip_horizontal },
-              }))
-            }
-            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-              config.overlay.flip_horizontal
-                ? isDark
-                  ? "border-sky-500 bg-sky-500/15 text-sky-300"
-                  : "border-sky-500 bg-sky-50 text-sky-700"
-                : isDark
-                  ? "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
-                  : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            <FlipHorizontal2 className="h-4 w-4" />
-            <span>{config.overlay.flip_horizontal ? "Flipped Horizontally" : "Flip Horizontal"}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleResetPosition}
-            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-              isDark
-                ? "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
-                : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            <RotateCcw className="h-4 w-4" />
-            <span>Reset Position</span>
-          </button>
-        </div>
-
-        <div
-          className={`grid grid-cols-1 gap-4 border-t pt-3 md:grid-cols-2 ${
-            isDark ? "border-slate-800/80" : "border-slate-200"
-          }`}
+      {/* Collapsible Overlay Display Settings */}
+      <div className={`rounded-2xl border ${cardBg}`}>
+        <button
+          type="button"
+          onClick={() => setShowOverlayControls((v) => !v)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
         >
-          <div>
-            <div className="flex items-center justify-between text-xs font-medium">
-              <span className={isDark ? "text-slate-300" : "text-slate-600"}>
-                Speech Bubble Auto-Fade
-              </span>
-              <span className="font-mono text-sky-400">
-                {config.overlay.bubble_auto_fade_secs}s
-              </span>
-            </div>
-            <input
-              type="range"
-              min={3}
-              max={30}
-              step={1}
-              value={config.overlay.bubble_auto_fade_secs}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  overlay: { ...c.overlay, bubble_auto_fade_secs: Number(e.target.value) },
-                }))
-              }
-              className="mt-1.5 w-full accent-sky-500"
-            />
+          <div className="flex min-w-0 items-center gap-2.5">
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="text-xs font-semibold">Overlay Appearance</span>
+            <span className="truncate text-xs text-slate-400">
+              {config.overlay.avatar_size}px &bull; {Math.round(config.overlay.opacity * 100)}%
+              opacity &bull; {config.overlay.bubble_auto_fade_secs}s fade
+              {config.overlay.flip_horizontal ? " • Flipped" : ""}
+            </span>
           </div>
+          {showOverlayControls ? (
+            <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+          )}
+        </button>
 
-          <div>
-            <div className="flex items-center justify-between text-xs font-medium">
-              <span className={isDark ? "text-slate-300" : "text-slate-600"}>
-                Return to Idle Mood Delay
-              </span>
-              <span className="font-mono text-sky-400">
-                {config.overlay.idle_settle_secs}s
-              </span>
+        {showOverlayControls && (
+          <div
+            className={`space-y-4 border-t p-4 ${
+              isDark ? "border-slate-800/80" : "border-slate-200"
+            }`}
+          >
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span>Avatar Size</span>
+                  <span className="font-mono text-sky-400">{config.overlay.avatar_size}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={120}
+                  max={420}
+                  step={10}
+                  value={config.overlay.avatar_size}
+                  onChange={(e) =>
+                    void patchConfig((c) => ({
+                      ...c,
+                      overlay: { ...c.overlay, avatar_size: Number(e.target.value) },
+                    }))
+                  }
+                  className="mt-2 w-full accent-sky-500"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span>Opacity</span>
+                  <span className="font-mono text-sky-400">
+                    {Math.round(config.overlay.opacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={30}
+                  max={100}
+                  step={5}
+                  value={Math.round(config.overlay.opacity * 100)}
+                  onChange={(e) =>
+                    void patchConfig((c) => ({
+                      ...c,
+                      overlay: { ...c.overlay, opacity: Number(e.target.value) / 100 },
+                    }))
+                  }
+                  className="mt-2 w-full accent-sky-500"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className={isDark ? "text-slate-300" : "text-slate-600"}>
+                    Speech Bubble Auto-Fade
+                  </span>
+                  <span className="font-mono text-sky-400">
+                    {config.overlay.bubble_auto_fade_secs}s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={3}
+                  max={30}
+                  step={1}
+                  value={config.overlay.bubble_auto_fade_secs}
+                  onChange={(e) =>
+                    void patchConfig((c) => ({
+                      ...c,
+                      overlay: { ...c.overlay, bubble_auto_fade_secs: Number(e.target.value) },
+                    }))
+                  }
+                  className="mt-2 w-full accent-sky-500"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className={isDark ? "text-slate-300" : "text-slate-600"}>
+                    Return to Idle Mood Delay
+                  </span>
+                  <span className="font-mono text-sky-400">
+                    {config.overlay.idle_settle_secs}s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={15}
+                  step={1}
+                  value={config.overlay.idle_settle_secs}
+                  onChange={(e) =>
+                    void patchConfig((c) => ({
+                      ...c,
+                      overlay: { ...c.overlay, idle_settle_secs: Number(e.target.value) },
+                    }))
+                  }
+                  className="mt-2 w-full accent-sky-500"
+                />
+              </div>
             </div>
-            <input
-              type="range"
-              min={1}
-              max={15}
-              step={1}
-              value={config.overlay.idle_settle_secs}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  overlay: { ...c.overlay, idle_settle_secs: Number(e.target.value) },
-                }))
-              }
-              className="mt-1.5 w-full accent-sky-500"
-            />
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  void patchConfig((c) => ({
+                    ...c,
+                    overlay: { ...c.overlay, flip_horizontal: !c.overlay.flip_horizontal },
+                  }))
+                }
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  config.overlay.flip_horizontal
+                    ? isDark
+                      ? "border-sky-500 bg-sky-500/15 text-sky-300"
+                      : "border-sky-500 bg-sky-50 text-sky-700"
+                    : isDark
+                      ? "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
+                      : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <FlipHorizontal2 className="h-3.5 w-3.5" />
+                <span>{config.overlay.flip_horizontal ? "Flipped" : "Flip Horizontal"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResetPosition}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  isDark
+                    ? "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
+                    : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                }`}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Position</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Selected Pack Details & Unlimited Drag-and-Drop Mood Grid */}
@@ -631,7 +664,7 @@ export function AvatarStudio() {
             </pre>
           )}
 
-          {/* Drag-and-Drop Multi-Image Upload Zone */}
+          {/* Compact Drag-and-Drop Multi-Image Upload Strip */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -646,7 +679,7 @@ export function AvatarStudio() {
               }
             }}
             onClick={() => fileInputRef.current?.click()}
-            className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-6 text-center transition ${
+            className={`flex cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-dashed px-4 py-3 text-center transition ${
               draggingOver
                 ? "border-sky-400 bg-sky-500/15"
                 : isDark
@@ -654,15 +687,12 @@ export function AvatarStudio() {
                   : "border-slate-300 bg-slate-50 hover:border-sky-400"
             }`}
           >
-            <Plus className="h-6 w-6 text-sky-400" />
-            <p className="mt-1.5 text-sm font-medium">
+            <Plus className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="text-xs font-medium">
               {busy
                 ? "Adding sprites..."
-                : "Drop unlimited PNG, WEBP, GIF, or APNG images here (or click to browse)"}
-            </p>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Filenames automatically become mood IDs (e.g. coding.png → [mood:coding])
-            </p>
+                : "Drop PNG, WEBP, GIF, or APNG sprites here, or click to add"}
+            </span>
             <input
               ref={fileInputRef}
               type="file"
@@ -678,8 +708,8 @@ export function AvatarStudio() {
             />
           </div>
 
-          {/* Mood Cards Grid */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {/* Mood Cards Grid — spacious 2-column grid for desktop widths */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {currentPack.moods.map((mood) => (
               <MoodCard
                 key={mood.id}
@@ -808,9 +838,10 @@ function MoodCard({
     >
       <div className="flex items-start gap-3">
         <button
+          type="button"
           title="Preview this mood on overlay"
           onClick={() => void tauriClient.emitPreviewMood(mood.id)}
-          className={`flex h-20 w-20 shrink-0 items-center justify-center rounded-xl border p-1.5 transition hover:border-sky-400 ${
+          className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border p-1 transition hover:border-sky-400 ${
             isDark ? "border-slate-800 bg-slate-900" : "border-slate-200 bg-white"
           }`}
         >

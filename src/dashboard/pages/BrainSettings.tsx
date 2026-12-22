@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
   KeyRound,
@@ -8,6 +10,7 @@ import {
   PlugZap,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   XCircle,
@@ -117,6 +120,7 @@ export function BrainSettings() {
   const [testingConn, setTestingConn] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const [showGenParams, setShowGenParams] = useState(false);
 
   const provider = config?.brain.provider ?? "deepseek";
 
@@ -231,13 +235,12 @@ export function BrainSettings() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Brain (LLM Engine)</h2>
+          <h2 className="text-xl font-bold tracking-tight">Brain (LLM)</h2>
           <p className="text-sm text-slate-400">
-            Defaults to DeepSeek (<code className="text-sky-400">deepseek-flash</code> with native
-            vision). Supports OpenRouter, OpenAI, Anthropic, Gemini, Ollama, LM Studio, and llama.cpp.
+            Configure your cloud or local model provider and API key.
           </p>
         </div>
 
@@ -430,14 +433,7 @@ export function BrainSettings() {
         {/* Model Selection & Discovery */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-slate-400">Model</span>
-              {config.brain.supports_vision && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
-                  <Eye className="h-3 w-3" /> Vision Capable
-                </span>
-              )}
-            </div>
+            <span className="text-xs font-medium text-slate-400">Model</span>
 
             <button
               type="button"
@@ -566,75 +562,103 @@ export function BrainSettings() {
             </label>
           </div>
         </div>
+      </div>
 
-        {/* Generation Parameters */}
-        <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-3">
-          <div>
-            <div className="flex items-center justify-between text-xs font-medium">
-              <span className="text-slate-400">Temperature</span>
-              <span className="font-mono text-sky-400">
-                {config.brain.temperature.toFixed(2)}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={1.5}
-              step={0.05}
-              value={config.brain.temperature}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  brain: { ...c.brain, temperature: Number(e.target.value) },
-                }))
-              }
-              className="mt-2.5 w-full accent-sky-500"
-            />
-          </div>
-
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-400">Max Tokens</span>
-            <input
-              type="number"
-              min={64}
-              max={32768}
-              value={config.brain.max_tokens}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  brain: { ...c.brain, max_tokens: Number(e.target.value) || 1024 },
-                }))
-              }
-              className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
-            />
-          </label>
-
-          <label className="block space-y-1.5">
-            <span className="flex items-center gap-1 text-xs font-medium text-slate-400">
-              <Sparkles className="h-3 w-3 text-sky-400" />
-              <span>Reasoning Effort</span>
+      {/* Collapsible Generation Parameters */}
+      <div className={`rounded-2xl border ${cardBg}`}>
+        <button
+          type="button"
+          onClick={() => setShowGenParams((v) => !v)}
+          className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="text-xs font-semibold">Generation Parameters</span>
+            <span className="truncate text-xs text-slate-400">
+              Temp {config.brain.temperature.toFixed(2)} &bull; {config.brain.max_tokens} max tokens
+              &bull; Reasoning {config.brain.reasoning_effort ?? "off"}
             </span>
-            <select
-              value={config.brain.reasoning_effort ?? "off"}
-              onChange={(e) => {
-                const v = e.target.value;
-                void patchConfig((c) => ({
-                  ...c,
-                  brain: {
-                    ...c.brain,
-                    reasoning_effort: v === "off" ? null : v,
-                  },
-                }));
-              }}
-              className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
-            >
-              <option value="off">Off (Default / Fast)</option>
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-            </select>
-          </label>
-        </div>
+          </div>
+          {showGenParams ? (
+            <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+          )}
+        </button>
+
+        {showGenParams && (
+          <div
+            className={`grid grid-cols-1 gap-4 border-t p-5 sm:grid-cols-3 ${
+              isDark ? "border-slate-800/80" : "border-slate-200"
+            }`}
+          >
+            <div>
+              <div className="flex items-center justify-between text-xs font-medium">
+                <span className="text-slate-400">Temperature</span>
+                <span className="font-mono text-sky-400">
+                  {config.brain.temperature.toFixed(2)}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={config.brain.temperature}
+                onChange={(e) =>
+                  void patchConfig((c) => ({
+                    ...c,
+                    brain: { ...c.brain, temperature: Number(e.target.value) },
+                  }))
+                }
+                className="mt-2.5 w-full accent-sky-500"
+              />
+            </div>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-400">Max Tokens</span>
+              <input
+                type="number"
+                min={64}
+                max={32768}
+                value={config.brain.max_tokens}
+                onChange={(e) =>
+                  void patchConfig((c) => ({
+                    ...c,
+                    brain: { ...c.brain, max_tokens: Number(e.target.value) || 1024 },
+                  }))
+                }
+                className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
+              />
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="flex items-center gap-1 text-xs font-medium text-slate-400">
+                <Sparkles className="h-3 w-3 text-sky-400" />
+                <span>Reasoning Effort</span>
+              </span>
+              <select
+                value={config.brain.reasoning_effort ?? "off"}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  void patchConfig((c) => ({
+                    ...c,
+                    brain: {
+                      ...c.brain,
+                      reasoning_effort: v === "off" ? null : v,
+                    },
+                  }));
+                }}
+                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+              >
+                <option value="off">Off (Default / Fast)</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </label>
+          </div>
+        )}
       </div>
     </div>
   );

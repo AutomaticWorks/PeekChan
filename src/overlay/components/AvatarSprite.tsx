@@ -92,7 +92,6 @@ export function AvatarSprite({
       onContextMenu={onContextMenu}
       style={{ width: size, height: size }}
       className="group relative flex shrink-0 cursor-grab items-end justify-center active:cursor-grabbing"
-      title="Click for Quick Actions • Drag to move • Right-click for Menu"
     >
       <motion.div
         animate={

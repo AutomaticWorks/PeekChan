@@ -555,6 +555,7 @@ export function OverlayApp() {
           }
           horizontalSide={edge.horizontal_side}
           verticalSide={edge.vertical_side}
+          showTail={!pillOpen && !chatOpen}
           onAbort={() => void handleAbortChat()}
           onConfirmDecision={(id, decision) =>
             void handleConfirmDecision(id, decision)
@@ -575,7 +576,7 @@ export function OverlayApp() {
   );
 
   const controlsSection = (
-    <div className={`flex flex-col gap-2 ${alignItems}`}>
+    <div className={`flex flex-col gap-1.5 ${alignItems}`}>
       <AnimatePresence>
         {chatOpen && (
           <MiniChatInput
@@ -584,6 +585,7 @@ export function OverlayApp() {
             micLevel={micLevel}
             pttShortcut={config?.voice.ptt_shortcut ?? "Alt+V"}
             streaming={streaming}
+            showMicButton={!pillOpen}
             onSubmit={(text) => void handleSendChat(text)}
             onAbort={() => void handleAbortChat()}
             onTalkPointerDown={() => void handleTalkPointerDown()}
@@ -626,7 +628,7 @@ export function OverlayApp() {
       }}
       className={`relative flex h-full w-full flex-col ${
         isBelow ? "justify-start" : "justify-end"
-      } ${alignItems} gap-2 p-2.5`}
+      } ${alignItems} gap-1.5 p-2`}
     >
       {/* Non-blocking Overlay Warning Toast (e.g. TTS offline / voice model missing) */}
       <AnimatePresence>
