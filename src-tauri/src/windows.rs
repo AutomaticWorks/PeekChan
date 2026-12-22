@@ -69,7 +69,7 @@ pub fn apply_overlay_platform_flags(window: &WebviewWindow) {
         if let Ok(ns_win) = window.ns_window() {
             if !ns_win.is_null() {
                 unsafe {
-                    let sel = sel_registerName(b"setSharingType:\0".as_ptr() as *const _);
+                    let sel = sel_registerName(c"setSharingType:".as_ptr());
                     // NSWindowSharingNone = 0 excludes the overlay from macOS screen capture
                     let msg_send: unsafe extern "C" fn(*mut c_void, *mut c_void, usize) =
                         std::mem::transmute(objc_msgSend as *const ());
