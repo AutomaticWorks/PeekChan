@@ -3,6 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   Download,
   FileAudio,
@@ -10,9 +12,11 @@ import {
   Globe,
   KeyRound,
   Loader2,
+  Mic,
   Play,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
@@ -68,6 +72,9 @@ function basename(path: string | null): string {
 export function VoiceSettings() {
   const { config, patchConfig, pushToast } = useDashboardStore();
 
+  const [voiceTab, setVoiceTab] = useState<"tts" | "stt">("tts");
+  const [showDspControls, setShowDspControls] = useState(false);
+  const [showCloneUploader, setShowCloneUploader] = useState(false);
   const [models, setModels] = useState<TtsModelCatalogEntry[]>([]);
   const [kokoroVoices, setKokoroVoices] = useState<KokoroVoiceInfo[]>([]);
   const [downloads, setDownloads] = useState<
@@ -352,14 +359,13 @@ export function VoiceSettings() {
   ];
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-5 pb-8">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Voice (TTS & STT)</h2>
+          <h2 className="text-xl font-bold tracking-tight">Voice</h2>
           <p className="text-sm text-slate-400">
-            Zero-Python local CPU anime voice via sherpa-onnx, native VOICEVOX, or
-            OpenAI-compatible HTTP TTS with sentence-level streaming & barge-in.
+            Configure local neural speech synthesis (TTS) and microphone voice input (STT).
           </p>
         </div>
 
@@ -385,7 +391,47 @@ export function VoiceSettings() {
         </button>
       </div>
 
-      {/* Engine Selector Grid */}
+      {/* Sub-tab Switcher: TTS vs STT */}
+      <div
+        className={`inline-flex rounded-xl border p-1 ${
+          isDark
+            ? "border-slate-800 bg-slate-900/70"
+            : "border-slate-200 bg-slate-100/80"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setVoiceTab("tts")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            voiceTab === "tts"
+              ? isDark
+                ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30"
+                : "bg-white text-sky-700 shadow-xs ring-1 ring-slate-200"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Volume2 className="h-3.5 w-3.5" />
+          <span>Speech Output (TTS)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setVoiceTab("stt")}
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            voiceTab === "stt"
+              ? isDark
+                ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30"
+                : "bg-white text-sky-700 shadow-xs ring-1 ring-slate-200"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Mic className="h-3.5 w-3.5" />
+          <span>Voice Input (STT &amp; Mic)</span>
+        </button>
+      </div>
+
+      {voiceTab === "tts" && (
+        <>
+          {/* Engine Selector Grid */}
       <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           {engineOptions.map((opt) => {
@@ -502,123 +548,148 @@ export function VoiceSettings() {
         </div>
       </div>
 
-      {/* Anime Voice DSP & Speed Controls (applies to Local / VOICEVOX / HTTP) */}
+      {/* Collapsible Anime Voice DSP & Speed Controls */}
       {config.voice.tts_engine !== "muted" && (
-        <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold">
-                Anime Voice Profile & DSP Filter
-              </h3>
-              <p className="text-xs text-slate-400">
-                Duration-preserving WSOLA pitch shift + gentle high-shelf brightness EQ.
-              </p>
+        <div className={`rounded-2xl border ${cardBg}`}>
+          <button
+            type="button"
+            onClick={() => setShowDspControls((v) => !v)}
+            className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <SlidersHorizontal className="h-4 w-4 shrink-0 text-sky-400" />
+              <span className="text-xs font-semibold">Voice Tone &amp; Speed</span>
+              <span className="truncate text-xs text-slate-400">
+                Pitch {config.voice.anime_pitch_semitones >= 0 ? "+" : ""}
+                {config.voice.anime_pitch_semitones.toFixed(1)} st &bull;{" "}
+                {config.voice.speed.toFixed(2)}× speed
+                {config.voice.anime_brightness ? " • Brightness EQ" : ""}
+              </span>
             </div>
-            <div className="flex gap-1.5">
-              {[
-                { label: "Natural (0.0)", st: 0.0, bright: false },
-                { label: "Anime (+1.5)", st: 1.5, bright: true },
-                { label: "Genki (+2.5)", st: 2.5, bright: true },
-              ].map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() =>
+            {showDspControls ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+            )}
+          </button>
+
+          {showDspControls && (
+            <div
+              className={`space-y-4 border-t p-5 ${
+                isDark ? "border-slate-800/80" : "border-slate-200"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-400">
+                  Duration-preserving pitch shift and vocal brightness EQ.
+                </p>
+                <div className="flex gap-1.5">
+                  {[
+                    { label: "Natural (0.0)", st: 0.0, bright: false },
+                    { label: "Anime (+1.5)", st: 1.5, bright: true },
+                    { label: "Genki (+2.5)", st: 2.5, bright: true },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        void patchConfig((c) => ({
+                          ...c,
+                          voice: {
+                            ...c.voice,
+                            anime_pitch_semitones: preset.st,
+                            anime_brightness: preset.bright,
+                          },
+                        }))
+                      }
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                        Math.abs(config.voice.anime_pitch_semitones - preset.st) < 0.05
+                          ? "bg-sky-500 text-white"
+                          : isDark
+                            ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                            : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <div className="flex items-center justify-between text-xs font-medium">
+                    <span className="text-slate-400">Anime Pitch Shift</span>
+                    <span className="font-mono text-sky-400">
+                      {config.voice.anime_pitch_semitones >= 0 ? "+" : ""}
+                      {config.voice.anime_pitch_semitones.toFixed(1)} st
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-4}
+                    max={4}
+                    step={0.5}
+                    value={config.voice.anime_pitch_semitones}
+                    onChange={(e) =>
+                      void patchConfig((c) => ({
+                        ...c,
+                        voice: {
+                          ...c.voice,
+                          anime_pitch_semitones: Number(e.target.value),
+                        },
+                      }))
+                    }
+                    className="mt-2 w-full accent-sky-500"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-xs font-medium">
+                    <span className="text-slate-400">Speech Speed</span>
+                    <span className="font-mono text-sky-400">
+                      {config.voice.speed.toFixed(2)}×
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.7}
+                    max={1.5}
+                    step={0.05}
+                    value={config.voice.speed}
+                    onChange={(e) =>
+                      void patchConfig((c) => ({
+                        ...c,
+                        voice: { ...c.voice, speed: Number(e.target.value) },
+                      }))
+                    }
+                    className="mt-2 w-full accent-sky-500"
+                  />
+                </div>
+              </div>
+
+              <label
+                className={`inline-flex cursor-pointer items-center gap-2.5 text-xs ${
+                  isDark ? "text-slate-300" : "text-slate-700"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={config.voice.anime_brightness}
+                  onChange={(e) =>
                     void patchConfig((c) => ({
                       ...c,
-                      voice: {
-                        ...c.voice,
-                        anime_pitch_semitones: preset.st,
-                        anime_brightness: preset.bright,
-                      },
+                      voice: { ...c.voice, anime_brightness: e.target.checked },
                     }))
                   }
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                    Math.abs(config.voice.anime_pitch_semitones - preset.st) < 0.05
-                      ? "bg-sky-500 text-white"
-                      : isDark
-                        ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                        : "bg-slate-200 text-slate-700 hover:bg-slate-300"
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <div className="flex items-center justify-between text-xs font-medium">
-                <span className="text-slate-400">Anime Pitch Shift</span>
-                <span className="font-mono text-sky-400">
-                  {config.voice.anime_pitch_semitones >= 0 ? "+" : ""}
-                  {config.voice.anime_pitch_semitones.toFixed(1)} st
+                  className="h-4 w-4 rounded accent-sky-500"
+                />
+                <span>
+                  Enable crisp anime vocal brightness EQ (3.2 kHz high-shelf when pitch &gt; 0)
                 </span>
-              </div>
-              <input
-                type="range"
-                min={-4}
-                max={4}
-                step={0.5}
-                value={config.voice.anime_pitch_semitones}
-                onChange={(e) =>
-                  void patchConfig((c) => ({
-                    ...c,
-                    voice: {
-                      ...c.voice,
-                      anime_pitch_semitones: Number(e.target.value),
-                    },
-                  }))
-                }
-                className="mt-2 w-full accent-sky-500"
-              />
+              </label>
             </div>
-
-            <div>
-              <div className="flex items-center justify-between text-xs font-medium">
-                <span className="text-slate-400">Speech Speed</span>
-                <span className="font-mono text-sky-400">
-                  {config.voice.speed.toFixed(2)}×
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.7}
-                max={1.5}
-                step={0.05}
-                value={config.voice.speed}
-                onChange={(e) =>
-                  void patchConfig((c) => ({
-                    ...c,
-                    voice: { ...c.voice, speed: Number(e.target.value) },
-                  }))
-                }
-                className="mt-2 w-full accent-sky-500"
-              />
-            </div>
-          </div>
-
-          <label
-            className={`inline-flex cursor-pointer items-center gap-2.5 text-xs ${
-              isDark ? "text-slate-300" : "text-slate-700"
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={config.voice.anime_brightness}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  voice: { ...c.voice, anime_brightness: e.target.checked },
-                }))
-              }
-              className="h-4 w-4 rounded accent-sky-500"
-            />
-            <span>
-              Enable crisp anime vocal brightness EQ (3.2 kHz high-shelf when pitch &gt; 0)
-            </span>
-          </label>
+          )}
         </div>
       )}
 
@@ -740,77 +811,88 @@ export function VoiceSettings() {
                 </div>
               )}
 
-            {/* Custom Voice Clone .wav Uploader (Pocket TTS / ZipVoice) */}
-            <div className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${subCardBg}`}>
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 text-xs font-semibold">
-                  <FileAudio className="h-4 w-4 text-pink-400" />
-                  <span>Custom Voice Clone (.wav Reference Clip)</span>
-                </div>
-                <p className="text-[11px] text-slate-400">
-                  Used by Pocket TTS & ZipVoice zero-shot cloning. Pick a clean 5–10s anime
-                  voice clip (16–48 kHz WAV).
-                </p>
-                {config.voice.custom_clone_wav_path && (
-                  <p className="pt-1 font-mono text-[11px] text-emerald-400">
-                    Active clip: {basename(config.voice.custom_clone_wav_path)}
+            {/* Custom Voice Clone .wav Uploader — prominent for cloning models, compact toggle otherwise */}
+            {activeLocalModel?.supports_voice_cloning ||
+            config.voice.custom_clone_wav_path ||
+            showCloneUploader ? (
+              <div
+                className={`flex flex-col gap-3 rounded-xl border p-3.5 sm:flex-row sm:items-center sm:justify-between ${subCardBg}`}
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    <FileAudio className="h-4 w-4 text-pink-400" />
+                    <span>Reference Voice Clip (.wav)</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Clean 5–10s WAV clip for zero-shot voice cloning (Pocket TTS / ZipVoice).
                   </p>
-                )}
-              </div>
+                  {config.voice.custom_clone_wav_path && (
+                    <p className="pt-0.5 font-mono text-[11px] text-emerald-400">
+                      Active: {basename(config.voice.custom_clone_wav_path)}
+                    </p>
+                  )}
+                </div>
 
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleImportCloneWav()}
-                  className={`rounded-xl px-3 py-2 text-xs font-semibold ring-1 transition ${
-                    isDark
-                      ? "bg-pink-500/20 text-pink-300 ring-pink-500/30 hover:bg-pink-500/30"
-                      : "bg-pink-100 text-pink-700 ring-pink-300 hover:bg-pink-200/70"
-                  }`}
-                >
-                  Upload .wav Clip
-                </button>
-                {config.voice.custom_clone_wav_path && (
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleClearCloneWav()}
-                    className="rounded-xl border border-slate-700 px-2.5 py-2 text-xs text-slate-400 hover:text-rose-300"
-                    title="Clear custom .wav clip"
+                    onClick={() => void handleImportCloneWav()}
+                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold ring-1 transition ${
+                      isDark
+                        ? "bg-pink-500/20 text-pink-300 ring-pink-500/30 hover:bg-pink-500/30"
+                        : "bg-pink-100 text-pink-700 ring-pink-300 hover:bg-pink-200/70"
+                    }`}
                   >
-                    <X className="h-3.5 w-3.5" />
+                    Upload .wav
                   </button>
-                )}
+                  {config.voice.custom_clone_wav_path && (
+                    <button
+                      type="button"
+                      onClick={() => void handleClearCloneWav()}
+                      className="rounded-xl border border-slate-700 px-2 py-1.5 text-xs text-slate-400 hover:text-rose-300"
+                      title="Clear custom .wav clip"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowCloneUploader(true)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-sky-400"
+              >
+                <FileAudio className="h-3.5 w-3.5" />
+                <span>Configure custom voice clone reference (.wav)</span>
+              </button>
+            )}
           </div>
 
           {/* Local Model Manager */}
           <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-semibold">
-                  Local TTS Model Manager (SHA-256 Checked)
-                </h3>
+                <h3 className="text-sm font-semibold">Local TTS Models</h3>
                 <p className="text-xs text-slate-400">
-                  Downloads run on-demand into your OS app data directory — zero large binaries
-                  in git.
+                  Downloaded on-demand with SHA-256 verification.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void handleImportCustomFolder()}
-                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
                   isDark
                     ? "border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
                     : "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100"
                 }`}
               >
-                <FolderPlus className="h-4 w-4" />
-                <span>Import Custom ONNX Folder</span>
+                <FolderPlus className="h-3.5 w-3.5" />
+                <span>Import ONNX Folder</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-3">
+            <div className="grid grid-cols-1 gap-2.5">
               {models.map((model) => {
                 const isActive = config.voice.local_model_id === model.id;
                 const progress = downloads[model.id];
@@ -823,89 +905,48 @@ export function VoiceSettings() {
                 return (
                   <div
                     key={model.id}
-                    className={`rounded-xl border p-4 transition ${
+                    className={`rounded-xl border p-3.5 transition ${
                       isActive
-                        ? "border-sky-500/60 bg-sky-500/8"
+                        ? "border-sky-500/50 bg-sky-500/8"
                         : subCardBg
                     }`}
                   >
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="space-y-1.5">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-semibold">
                             {model.name}
                           </span>
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                              isDark
-                                ? "bg-slate-800 text-slate-300"
-                                : "bg-slate-200 text-slate-700"
-                            }`}
-                          >
-                            {model.family}
-                          </span>
-                          <span
-                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                              model.requires_license_ack
-                                ? isDark
-                                  ? "bg-amber-500/20 text-amber-300"
-                                  : "bg-amber-100 text-amber-800"
-                                : isDark
-                                  ? "bg-emerald-500/15 text-emerald-300"
-                                  : "bg-emerald-100 text-emerald-700"
-                            }`}
-                          >
-                            {model.license_name}
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            ~{model.size_mb} MB
-                          </span>
+                          {isActive && (
+                            <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
+                              Active
+                            </span>
+                          )}
                           {model.installed && (
                             <span
                               title={
                                 model.verified_sha256
-                                  ? `SHA-256: ${model.verified_sha256}`
+                                  ? `Installed & verified (SHA-256: ${model.verified_sha256})`
                                   : "Installed locally"
                               }
-                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                                isDark
-                                  ? "bg-emerald-500/15 text-emerald-400"
-                                  : "bg-emerald-100 text-emerald-700"
-                              }`}
+                              className="inline-flex items-center text-emerald-400"
                             >
-                              <ShieldCheck className="h-3 w-3" />
-                              {model.expected_sha256 && model.verified_sha256
-                                ? "SHA-256 Verified"
-                                : model.verified_sha256
-                                  ? `SHA-256 ${model.verified_sha256.slice(0, 8)}…`
-                                  : "Installed"}
-                            </span>
-                          )}
-                          {isActive && (
-                            <span className="rounded-md bg-sky-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                              ACTIVE
+                              <ShieldCheck className="h-3.5 w-3.5" />
                             </span>
                           )}
                         </div>
 
-                        <p className="text-xs text-slate-400">
-                          {model.description}
+                        <p className="text-[11px] text-slate-400">
+                          <span className="uppercase">{model.family}</span> &bull; ~{model.size_mb}{" "}
+                          MB &bull; {model.license_name}
+                          {model.languages.length > 0 && (
+                            <> &bull; {model.languages.join(", ")}</>
+                          )}
                         </p>
 
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {model.languages.map((lang) => (
-                            <span
-                              key={lang}
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                isDark
-                                  ? "bg-slate-800/90 text-slate-300"
-                                  : "bg-slate-200 text-slate-700"
-                              }`}
-                            >
-                              {lang}
-                            </span>
-                          ))}
-                        </div>
+                        <p className="text-xs text-slate-400/90">
+                          {model.description}
+                        </p>
                       </div>
 
                       {/* Actions */}
@@ -1217,8 +1258,11 @@ export function VoiceSettings() {
         </div>
       )}
 
-      {/* VOICE INPUT (STT & SILERO VAD) */}
-      <SttVoiceInputPanel />
+        </>
+      )}
+
+      {/* VOICE INPUT (STT & SILERO VAD) TAB */}
+      {voiceTab === "stt" && <SttVoiceInputPanel />}
 
       {/* Upstream Model License Acknowledgement Modal */}
       {licenseModalModel && (

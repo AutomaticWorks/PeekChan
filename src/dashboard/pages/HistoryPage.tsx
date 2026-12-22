@@ -212,32 +212,29 @@ export function HistoryPage() {
       </div>
 
       {/* Sub-tab Switcher */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div
+        className={`inline-flex rounded-xl border p-1 ${
+          isDark
+            ? "border-slate-800 bg-slate-900/70"
+            : "border-slate-200 bg-slate-100/80"
+        }`}
+      >
         <button
           type="button"
           onClick={() => {
             setSubTab("chat");
             setConfirmClear(false);
           }}
-          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
             subTab === "chat"
               ? isDark
-                ? "border-sky-500 bg-sky-500/15 text-sky-400"
-                : "border-sky-500 bg-sky-50 text-sky-700"
-              : isDark
-                ? "border-slate-800 bg-slate-900/50 text-slate-400 hover:bg-slate-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30"
+                : "bg-white text-sky-700 shadow-xs ring-1 ring-slate-200"
+              : "text-slate-400 hover:text-slate-200"
           }`}
         >
           <MessageSquare className="h-3.5 w-3.5" />
-          <span>Conversation History</span>
-          <span
-            className={`rounded-md px-1.5 py-0.5 text-[10px] ${
-              isDark ? "bg-slate-800/80" : "bg-slate-200/80 text-slate-700"
-            }`}
-          >
-            {entries.length}
-          </span>
+          <span>Conversation ({entries.length})</span>
         </button>
 
         <button
@@ -246,25 +243,16 @@ export function HistoryPage() {
             setSubTab("audit");
             setConfirmClear(false);
           }}
-          className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
             subTab === "audit"
               ? isDark
-                ? "border-indigo-500 bg-indigo-500/15 text-indigo-400"
-                : "border-indigo-500 bg-indigo-50 text-indigo-700"
-              : isDark
-                ? "border-slate-800 bg-slate-900/50 text-slate-400 hover:bg-slate-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/30"
+                : "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200"
+              : "text-slate-400 hover:text-slate-200"
           }`}
         >
           <ShieldCheck className="h-3.5 w-3.5" />
-          <span>Computer-Use Audit Log</span>
-          <span
-            className={`rounded-md px-1.5 py-0.5 text-[10px] ${
-              isDark ? "bg-slate-800/80" : "bg-slate-200/80 text-slate-700"
-            }`}
-          >
-            {auditEntries.length}
-          </span>
+          <span>Audit Log ({auditEntries.length})</span>
         </button>
       </div>
 
@@ -397,33 +385,18 @@ export function HistoryPage() {
                 : item.status === "denied" || item.status === "blocked"
                   ? "bg-amber-500/15 text-amber-400"
                   : "bg-rose-500/15 text-rose-400";
-            const riskClass =
-              item.risk_level === "critical"
-                ? "bg-rose-500/15 text-rose-300"
-                : item.risk_level === "destructive"
-                  ? "bg-amber-500/15 text-amber-300"
-                  : item.risk_level === "low"
-                    ? "bg-sky-500/15 text-sky-300"
-                    : "bg-slate-700/60 text-slate-300";
 
             return (
               <div key={item.id} className="space-y-1.5 p-4 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-semibold text-indigo-400">{item.tool_name}</span>
-                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase ${statusClass}`}>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${statusClass}`}>
                     {item.status}
                   </span>
-                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] uppercase ${riskClass}`}>
-                    {item.risk_level.replace("_", " ")}
+                  <span className="text-[11px] text-slate-400">
+                    {item.risk_level.replace("_", " ")} &bull; {item.confirmation}
+                    {item.duration_ms > 0 ? ` • ${item.duration_ms}ms` : ""}
                   </span>
-                  <span className="rounded-md bg-slate-800/60 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                    {item.confirmation}
-                  </span>
-                  {item.duration_ms > 0 && (
-                    <span className="font-mono text-[10px] text-slate-500">
-                      {item.duration_ms}ms
-                    </span>
-                  )}
                   <span className="ml-auto text-[11px] text-slate-500">
                     {formatTimestamp(item.timestamp)}
                   </span>

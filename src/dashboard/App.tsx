@@ -30,13 +30,13 @@ import { SafetySettings } from "./pages/SafetySettings";
 import { HistoryPage } from "./pages/HistoryPage";
 
 const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof Home }[] = [
-  { id: "home", label: "Home / Launch", icon: Home },
-  { id: "avatar", label: "Avatar & Moods", icon: Sparkles },
-  { id: "brain", label: "Brain (LLM)", icon: Brain },
-  { id: "voice", label: "Voice (TTS & STT)", icon: Mic },
+  { id: "home", label: "Home", icon: Home },
+  { id: "avatar", label: "Avatar", icon: Sparkles },
+  { id: "brain", label: "Brain", icon: Brain },
+  { id: "voice", label: "Voice", icon: Mic },
   { id: "persona", label: "Personality", icon: UserCircle2 },
   { id: "safety", label: "Computer Use", icon: Shield },
-  { id: "history", label: "History & Logs", icon: History },
+  { id: "history", label: "History", icon: History },
 ];
 
 export function App() {
@@ -212,35 +212,35 @@ export function App() {
     >
       {/* Sidebar Navigation */}
       <aside
-        className={`flex w-64 shrink-0 flex-col border-r backdrop-blur-md ${
+        className={`flex w-56 shrink-0 flex-col border-r backdrop-blur-md ${
           isDark
             ? "border-slate-800/80 bg-slate-900/75"
             : "border-slate-200/90 bg-white/90"
         }`}
       >
         {/* Brand Header */}
-        <div className="flex items-center gap-3 px-5 py-5">
-          <div className="relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-sky-500/25 via-indigo-500/20 to-pink-500/25 ring-1 ring-sky-400/30">
+        <div className="flex items-center gap-3 px-4 py-4">
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-sky-500/20 via-indigo-500/15 to-pink-500/20 ring-1 ring-sky-400/25">
             {defaultMood ? (
               <img
                 src={toAssetUrl(defaultMood.file_path)}
                 alt="PeekChan"
-                className="h-10 w-10 object-contain"
+                className="h-9 w-9 object-contain"
               />
             ) : (
-              <Sparkles className="h-5 w-5 text-sky-400" />
+              <Sparkles className="h-4 w-4 text-sky-400" />
             )}
           </div>
           <div className="min-w-0">
-            <h1 className="truncate text-base font-bold tracking-tight">PeekChan</h1>
-            <p className={`truncate text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              {config.mode === "computer_use" ? "Computer-Use Mode" : "Chat-Only Mode"}
+            <h1 className="truncate text-sm font-bold tracking-tight">PeekChan</h1>
+            <p className={`truncate text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+              {config.mode === "computer_use" ? "Computer Use" : "Chat Only"}
             </p>
           </div>
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 space-y-1 px-3 py-2" aria-label="Primary navigation">
+        <nav className="flex-1 space-y-0.5 px-2.5 py-1.5" aria-label="Primary navigation">
           {NAV_ITEMS.map((item, idx) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -250,10 +250,10 @@ export function App() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 title={`${item.label} (Ctrl+${idx + 1})`}
-                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium transition-all ${
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium transition-all ${
                   active
                     ? isDark
-                      ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/30"
+                      ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/25"
                       : "bg-sky-50 text-sky-700 ring-1 ring-sky-200"
                     : isDark
                       ? "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
@@ -269,51 +269,52 @@ export function App() {
 
         {/* Bottom Quick Launch & Theme Toggle */}
         <div
-          className={`space-y-2.5 border-t p-3.5 ${
+          className={`space-y-2 border-t p-3 ${
             isDark ? "border-slate-800/80" : "border-slate-200"
           }`}
         >
           <button
             type="button"
             onClick={handleStartPeekChan}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-sky-500/20 transition hover:brightness-110 active:scale-[0.98]"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3.5 py-2 text-[13px] font-semibold text-white shadow-md shadow-sky-500/20 transition hover:brightness-110 active:scale-[0.98]"
           >
-            <Play className="h-4 w-4 fill-current" />
+            <Play className="h-3.5 w-3.5 fill-current" />
             <span>{overlayVisible ? "Focus PeekChan" : "Start PeekChan"}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              void patchConfig((c) => ({
-                ...c,
-                theme: isDark ? "light" : "dark",
-              }))
-            }
-            className={`flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition ${
-              isDark
-                ? "bg-slate-800/70 text-slate-300 hover:bg-slate-800"
-                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-            }`}
-          >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            <span>{isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}</span>
-          </button>
-
-          <div
-            className={`flex items-center justify-between px-1 pt-0.5 text-[10px] ${
-              isDark ? "text-slate-500" : "text-slate-400"
-            }`}
-          >
-            <span>PeekChan v0.1.0</span>
-            <span>MIT Open Source</span>
+          <div className="flex items-center justify-between px-1 pt-0.5">
+            <span
+              className={`text-[11px] ${
+                isDark ? "text-slate-500" : "text-slate-400"
+              }`}
+            >
+              v0.1.0
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                void patchConfig((c) => ({
+                  ...c,
+                  theme: isDark ? "light" : "dark",
+                }))
+              }
+              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                isDark
+                  ? "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+              }`}
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span>{isDark ? "Light" : "Dark"}</span>
+            </button>
           </div>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <main className="relative flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-5xl px-7 py-6">
+        <div className="mx-auto max-w-4xl px-6 py-6">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}

@@ -27,6 +27,7 @@ interface SpeechBubbleProps {
   pendingConfirmation?: ActionConfirmationPayload | null;
   horizontalSide: "left" | "right";
   verticalSide: "above" | "below";
+  showTail?: boolean;
   onClose: () => void;
   onAbort?: () => void;
   onOpenSettings?: () => void;
@@ -47,6 +48,7 @@ export function SpeechBubble({
   pendingConfirmation = null,
   horizontalSide,
   verticalSide,
+  showTail = true,
   onClose,
   onAbort,
   onOpenSettings,
@@ -194,25 +196,76 @@ export function SpeechBubble({
               : "border-sky-400/30 bg-slate-900/92 text-slate-100"
           }`}
         >
-          {/* Directional speech tail pointing toward PeekChan */}
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute h-2.5 w-2.5 rotate-45 border ${
-              isError
-                ? "border-rose-400/40 bg-slate-950/94"
-                : "border-sky-400/30 bg-slate-900/92"
-            } ${
-              horizontalSide === "left" ? "right-6" : "left-6"
-            } ${
-              verticalSide === "above"
-                ? "-bottom-[6px] border-t-0 border-l-0"
-                : "-top-[6px] border-r-0 border-b-0"
-            }`}
-          />
+          {/* Directional speech tail pointing toward PeekChan (only when directly adjacent) */}
+          {showTail && (
+            <span
+              aria-hidden="true"
+              className={`pointer-events-none absolute h-2.5 w-2.5 rotate-45 border ${
+                isError
+                  ? "border-rose-400/40 bg-slate-950/94"
+                  : "border-sky-400/30 bg-slate-900/92"
+              } ${
+                horizontalSide === "left" ? "right-6" : "left-6"
+              } ${
+                verticalSide === "above"
+                  ? "-bottom-[6px] border-t-0 border-l-0"
+                  : "-top-[6px] border-r-0 border-b-0"
+              }`}
+            />
+          )}
+
+          {/* Hover-revealed compact bubble controls */}
+          <div className="pointer-events-none absolute -top-2.5 right-2 flex items-center gap-0.5 rounded-full border border-slate-700/80 bg-slate-900/95 px-1 py-0.5 opacity-0 shadow-lg transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+            {streaming && !statusPill && onAbort && (
+              <button
+                type="button"
+                onClick={onAbort}
+                title="Stop response"
+                className="rounded-full p-1 text-rose-300 hover:bg-rose-500/20"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCopy}
+              title="Copy reply"
+              className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+            >
+              {copied ? (
+                <Check className="h-3 w-3 text-emerald-400" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </button>
+            {text.length > 140 && (
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                title={expanded ? "Collapse" : "Expand"}
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+              >
+                {expanded ? (
+                  <Minimize2 className="h-3 w-3" />
+                ) : (
+                  <Maximize2 className="h-3 w-3" />
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              title="Dismiss bubble"
+              className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+
           <div
             ref={scrollRef}
-            className={`select-text overflow-y-auto pr-2 whitespace-pre-wrap ${
-              expanded ? "max-h-56" : "max-h-32"
+            className={`select-text overflow-y-auto pr-1 whitespace-pre-wrap ${
+              expanded ? "max-h-52" : "max-h-28"
             }`}
           >
             {isError && (
@@ -236,54 +289,6 @@ export function SpeechBubble({
               </button>
             </div>
           )}
-
-          <div className="mt-1.5 flex items-center justify-end gap-1 opacity-70 transition group-hover:opacity-100">
-            {streaming && onAbort && (
-              <button
-                type="button"
-                onClick={onAbort}
-                title="Stop response"
-                className="inline-flex items-center gap-1 rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-medium text-rose-300 hover:bg-rose-500/30"
-              >
-                <Square className="h-2.5 w-2.5 fill-current" />
-                <span>Stop</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleCopy}
-              title="Copy reply"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
-            >
-              {copied ? (
-                <Check className="h-3 w-3 text-emerald-400" />
-              ) : (
-                <Copy className="h-3 w-3" />
-              )}
-            </button>
-            {text.length > 140 && (
-              <button
-                type="button"
-                onClick={() => setExpanded((v) => !v)}
-                title={expanded ? "Collapse" : "Expand"}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
-              >
-                {expanded ? (
-                  <Minimize2 className="h-3 w-3" />
-                ) : (
-                  <Maximize2 className="h-3 w-3" />
-                )}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              title="Dismiss bubble"
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
         </div>
       )}
     </motion.div>
