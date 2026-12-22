@@ -1076,10 +1076,19 @@ pub fn evaluate_tool_policy(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .trim();
+        if cmd.contains('\0') {
+            return PolicyVerdict::Blocked(
+                "Shell command contains a disallowed NUL byte.".to_string(),
+            );
+        }
         let cmd_lower = cmd.to_ascii_lowercase();
+        let cmd_normalized = normalize_shell_for_blocklist(&cmd_lower);
         for pattern in &safety.blocked_shell_patterns {
             let p = pattern.trim().to_ascii_lowercase();
-            if !p.is_empty() && cmd_lower.contains(&p) {
+            let p_normalized = normalize_shell_for_blocklist(&p);
+            if (!p.is_empty() && cmd_lower.contains(&p))
+                || (!p_normalized.is_empty() && cmd_normalized.contains(&p_normalized))
+            {
                 return PolicyVerdict::Blocked(format!(
                     "Command matched blocked safety pattern '{}'",
                     pattern
@@ -1087,10 +1096,10 @@ pub fn evaluate_tool_policy(
             }
         }
         let prefix_allowlisted = !contains_shell_chaining(cmd)
-            && safety.allowed_shell_prefixes.iter().any(|pref| {
-                let p = pref.trim().to_ascii_lowercase();
-                !p.is_empty() && cmd_lower.starts_with(&p)
-            });
+            && safety
+                .allowed_shell_prefixes
+                .iter()
+                .any(|pref| matches_allowed_shell_prefix(&cmd_lower, pref));
         if prefix_allowlisted {
             return PolicyVerdict::Allow;
         }
@@ -1357,17 +1366,46 @@ pub fn summarize_tool_call(tool_name: &str, args: &Value) -> String {
     }
 }
 
+/// Returns true if the command contains shell chaining, redirection, subshell, escape,
+/// or variable expansion metacharacters that must never bypass confirmation via prefix allowlists.
 fn contains_shell_chaining(cmd: &str) -> bool {
-    cmd.contains("&&")
-        || cmd.contains("||")
-        || cmd.contains(';')
+    cmd.contains('&')
         || cmd.contains('|')
+        || cmd.contains(';')
         || cmd.contains('`')
-        || cmd.contains("$(")
+        || cmd.contains('$')
+        || cmd.contains('%')
         || cmd.contains('>')
         || cmd.contains('<')
+        || cmd.contains('(')
+        || cmd.contains(')')
+        || cmd.contains('^')
         || cmd.contains('\n')
         || cmd.contains('\r')
+        || cmd.contains('\0')
+}
+
+/// Checks whether a lowercase shell command starts with an allowlisted prefix on a clean
+/// token boundary (either exact match or immediately followed by whitespace).
+fn matches_allowed_shell_prefix(cmd_lower: &str, prefix: &str) -> bool {
+    let p = prefix.trim().to_ascii_lowercase();
+    if p.is_empty() || !cmd_lower.starts_with(&p) {
+        return false;
+    }
+    match cmd_lower[p.len()..].chars().next() {
+        None => true,
+        Some(ch) => ch.is_whitespace(),
+    }
+}
+
+/// Normalizes a lowercase shell string for blocklist inspection by stripping common shell
+/// quote/escape obfuscators (`"`, `'`, `` ` ``, `^`, `\`) and collapsing whitespace runs.
+fn normalize_shell_for_blocklist(lower: &str) -> String {
+    let stripped: String = lower
+        .chars()
+        .filter(|&c| !matches!(c, '"' | '\'' | '`' | '^' | '\\'))
+        .collect();
+    stripped.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn compact_json(val: &Value) -> String {
@@ -1496,6 +1534,118 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn shell_policy_blocks_single_ampersand_prefix_boundary_and_obfuscation_bypasses() {
+        let safety = SafetyConfig {
+            confirmation_tier: SafetyConfirmationTier::Autonomous,
+            allow_shell_command: true,
+            allowed_shell_prefixes: vec!["git status".into(), "ls".into()],
+            ..Default::default()
+        };
+        let allowlist = HashSet::new();
+
+        // Exact allowlisted command and Windows-path arguments still run cleanly
+        assert_eq!(
+            evaluate_tool_policy(
+                "run_shell_command",
+                &json!({"command":"git status"}),
+                AppMode::ComputerUse,
+                &safety,
+                &allowlist
+            ),
+            PolicyVerdict::Allow
+        );
+        assert_eq!(
+            evaluate_tool_policy(
+                "run_shell_command",
+                &json!({"command":"git status src-tauri\\src\\lib.rs"}),
+                AppMode::ComputerUse,
+                &safety,
+                &allowlist
+            ),
+            PolicyVerdict::Allow
+        );
+
+        // Single `&`, caret escapes, subshells, and variable expansions must NOT bypass confirmation
+        for bypass_cmd in [
+            "git status & whoami",
+            "git status & calc.exe",
+            "git status ^& whoami",
+            "git status (whoami)",
+            "git status $OPENAI_API_KEY",
+            "git status %OPENAI_API_KEY%",
+            "ls -la & id",
+        ] {
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "run_shell_command",
+                        &json!({"command": bypass_cmd}),
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Critical,
+                        ..
+                    }
+                ),
+                "Expected confirmation for metacharacter bypass attempt: {}",
+                bypass_cmd
+            );
+        }
+
+        // Prefix matches without a whitespace/token boundary must NOT bypass confirmation
+        for boundary_cmd in ["git status-evil", "git status_evil", "lsblk", "lsof -i"] {
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "run_shell_command",
+                        &json!({"command": boundary_cmd}),
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Critical,
+                        ..
+                    }
+                ),
+                "Expected confirmation for non-boundary prefix match: {}",
+                boundary_cmd
+            );
+        }
+
+        // Obfuscated blocked commands and NUL bytes must still be hard-blocked
+        for blocked_cmd in [
+            "rm   -rf /tmp/test",
+            "rm\t-rf /tmp/test",
+            "\"rm\" -rf /tmp/test",
+            "r''m -rf /tmp/test",
+            "r\\m -rf /tmp/test",
+            "r^m -rf /tmp/test",
+            "de^l /s C:\\temp",
+            "shut^down /s /t 0",
+            "sh\"\"utdown -h now",
+            "git status\0whoami",
+        ] {
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "run_shell_command",
+                        &json!({"command": blocked_cmd}),
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::Blocked(_)
+                ),
+                "Expected hard block for obfuscated dangerous command: {:?}",
+                blocked_cmd
+            );
+        }
     }
 
     #[test]
