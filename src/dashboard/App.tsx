@@ -56,11 +56,13 @@ export function App() {
     setConfigFromEvent,
     setActivePackFromEvent,
     setOverlayVisible,
+    setTtsDownloadProgress,
     pushToast,
   } = useDashboardStore();
 
   useEffect(() => {
     void bootstrap();
+    let disposed = false;
     const unlisteners: Array<() => void> = [];
 
     void Promise.all([
@@ -69,6 +71,14 @@ export function App() {
       tauriClient.onCharacterListChanged(() => void refreshPacks()),
       tauriClient.onOverlayVisibility((vis) => setOverlayVisible(vis)),
       tauriClient.onNavigateTab((tab) => setActiveTab(tab)),
+      tauriClient.onModelDownloadProgress((payload) => {
+        setTtsDownloadProgress(payload);
+        if (payload.status === "completed") {
+          pushToast(`Model ready: ${payload.model_id}`, "success");
+        } else if (payload.status === "error") {
+          pushToast(`Download failed: ${payload.message}`, "error");
+        }
+      }),
       tauriClient.onTtsError((err) =>
         pushToast(`Voice output error: ${err}`, "warning", {
           label: "Voice Settings",
@@ -120,10 +130,15 @@ export function App() {
         }
       }),
     ]).then((fns) => {
-      unlisteners.push(...fns);
+      if (disposed) {
+        fns.forEach((fn) => fn());
+      } else {
+        unlisteners.push(...fns);
+      }
     });
 
     return () => {
+      disposed = true;
       unlisteners.forEach((fn) => fn());
     };
   }, [
@@ -134,6 +149,7 @@ export function App() {
     setActiveTab,
     setConfigFromEvent,
     setOverlayVisible,
+    setTtsDownloadProgress,
   ]);
 
   const isDark = (config?.theme ?? "dark") === "dark";

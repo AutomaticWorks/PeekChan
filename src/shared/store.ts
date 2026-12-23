@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { tauriClient } from "./tauriClient";
-import type { AppConfig, CharacterPack, DashboardTab } from "./types";
+import type {
+  AppConfig,
+  CharacterPack,
+  DashboardTab,
+  ModelDownloadProgressPayload,
+} from "./types";
 
 export interface ToastAction {
   label: string;
@@ -23,6 +28,7 @@ interface DashboardStore {
   loading: boolean;
   bootstrapError: string | null;
   toasts: ToastMessage[];
+  ttsDownloads: Record<string, ModelDownloadProgressPayload>;
 
   setActiveTab: (tab: DashboardTab) => void;
   pushToast: (
@@ -38,6 +44,7 @@ interface DashboardStore {
   setConfigFromEvent: (cfg: AppConfig) => void;
   setActivePackFromEvent: (pack: CharacterPack) => void;
   setOverlayVisible: (visible: boolean) => void;
+  setTtsDownloadProgress: (payload: ModelDownloadProgressPayload) => void;
 }
 
 let toastSeq = 1;
@@ -51,6 +58,7 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
   loading: true,
   bootstrapError: null,
   toasts: [],
+  ttsDownloads: {},
 
   setActiveTab: (tab) => set({ activeTab: tab }),
 
@@ -134,4 +142,9 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
     })),
 
   setOverlayVisible: (visible) => set({ overlayVisible: visible }),
+
+  setTtsDownloadProgress: (payload) =>
+    set((s) => ({
+      ttsDownloads: { ...s.ttsDownloads, [payload.model_id]: payload },
+    })),
 }));

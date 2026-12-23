@@ -499,6 +499,11 @@ fn build_offline_tts_config(
                 .ok_or_else(|| TtsError::Init("Kitten voices.bin missing".into()))?;
             let tokens = find_file(dir, |n| n == "tokens.txt")
                 .ok_or_else(|| TtsError::Init("Kitten tokens.txt missing".into()))?;
+            if lexicons.is_none() {
+                return Err(TtsError::Init(
+                    "Kitten TTS requires a lexicon-*.txt file (e.g. lexicon-en-us.txt) with sherpa-onnx v2. Delete and re-download Kitten TTS in Voice Settings to install it automatically.".into(),
+                ));
+            }
 
             model_cfg.kitten = OfflineTtsKittenModelConfig {
                 model: Some(model),

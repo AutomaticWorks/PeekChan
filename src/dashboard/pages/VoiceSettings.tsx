@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
@@ -29,7 +30,6 @@ import { tauriClient } from "../../shared/tauriClient";
 import { SttVoiceInputPanel } from "../components/SttVoiceInputPanel";
 import type {
   KokoroVoiceInfo,
-  ModelDownloadProgressPayload,
   NamedSecretStatus,
   TtsEngineKind,
   TtsModelCatalogEntry,
@@ -70,16 +70,14 @@ function basename(path: string | null): string {
 }
 
 export function VoiceSettings() {
-  const { config, patchConfig, pushToast } = useDashboardStore();
+  const { config, patchConfig, pushToast, ttsDownloads: downloads } =
+    useDashboardStore();
 
   const [voiceTab, setVoiceTab] = useState<"tts" | "stt">("tts");
   const [showDspControls, setShowDspControls] = useState(false);
   const [showCloneUploader, setShowCloneUploader] = useState(false);
   const [models, setModels] = useState<TtsModelCatalogEntry[]>([]);
   const [kokoroVoices, setKokoroVoices] = useState<KokoroVoiceInfo[]>([]);
-  const [downloads, setDownloads] = useState<
-    Record<string, ModelDownloadProgressPayload>
-  >({});
   const [licenseModalModel, setLicenseModalModel] =
     useState<TtsModelCatalogEntry | null>(null);
   const [confirmDeleteModelId, setConfirmDeleteModelId] = useState<string | null>(
@@ -126,27 +124,26 @@ export function VoiceSettings() {
       .then(setHttpKeyStatus)
       .catch(() => {});
 
+    let disposed = false;
     const unlisteners: Array<() => void> = [];
     void Promise.all([
-      tauriClient.onModelDownloadProgress((payload) => {
-        setDownloads((prev) => ({ ...prev, [payload.model_id]: payload }));
-        if (payload.status === "completed") {
-          pushToast(`Model ready: ${payload.model_id}`, "success");
-          void loadModels();
-        } else if (payload.status === "error") {
-          pushToast(`Download failed: ${payload.message}`, "error");
-        }
-      }),
       tauriClient.onTtsModelsUpdated(() => {
         void loadModels();
       }),
       tauriClient.onTtsSpeaking((isSpeaking) => setSpeaking(isSpeaking)),
-    ]).then((fns) => unlisteners.push(...fns));
+    ]).then((fns) => {
+      if (disposed) {
+        fns.forEach((fn) => fn());
+      } else {
+        unlisteners.push(...fns);
+      }
+    });
 
     return () => {
+      disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [loadModels, pushToast]);
+  }, [loadModels]);
 
   const activeLocalModel = useMemo(
     () =>
@@ -1265,67 +1262,73 @@ export function VoiceSettings() {
       {voiceTab === "stt" && <SttVoiceInputPanel />}
 
       {/* Upstream Model License Acknowledgement Modal */}
-      {licenseModalModel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+      {licenseModalModel &&
+        createPortal(
           <div
-            className={`w-full max-w-md space-y-4 rounded-2xl border p-5 shadow-2xl ${
-              isDark
-                ? "border-slate-700 bg-slate-900 text-slate-100"
-                : "border-slate-200 bg-white text-slate-900"
-            }`}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+            onClick={() => setLicenseModalModel(null)}
           >
-            <div className="flex items-start gap-3">
-              <div className="rounded-xl bg-amber-500/15 p-2 text-amber-400">
-                <AlertTriangle className="h-5 w-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold">
-                  Upstream License Notice ({licenseModalModel.license_name})
-                </h4>
-                <p className="mt-1 text-xs text-slate-400">
-                  {licenseModalModel.name} (~{licenseModalModel.size_mb} MB)
-                </p>
-              </div>
-            </div>
-
             <div
-              className={`rounded-xl border p-3 text-xs leading-relaxed ${
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-md space-y-4 rounded-2xl border p-5 shadow-2xl ${
                 isDark
-                  ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                  : "border-amber-300 bg-amber-50 text-amber-900"
+                  ? "border-slate-700 bg-slate-900 text-slate-100"
+                  : "border-slate-200 bg-white text-slate-900"
               }`}
             >
-              {licenseModalModel.license_notice}
-            </div>
+              <div className="flex items-start gap-3">
+                <div className="rounded-xl bg-amber-500/15 p-2 text-amber-400">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold">
+                    Upstream License Notice ({licenseModalModel.license_name})
+                  </h4>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {licenseModalModel.name} (~{licenseModalModel.size_mb} MB)
+                  </p>
+                </div>
+              </div>
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setLicenseModalModel(null)}
-                className={`rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
+              <div
+                className={`rounded-xl border p-3 text-xs leading-relaxed ${
                   isDark
-                    ? "border-slate-700 text-slate-300 hover:bg-slate-800"
-                    : "border-slate-300 text-slate-700 hover:bg-slate-100"
+                    ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                    : "border-amber-300 bg-amber-50 text-amber-900"
                 }`}
               >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const chosen = licenseModalModel;
-                  setLicenseModalModel(null);
-                  void beginDownload(chosen);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Accept & Download</span>
-              </button>
+                {licenseModalModel.license_notice}
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLicenseModalModel(null)}
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
+                    isDark
+                      ? "border-slate-700 text-slate-300 hover:bg-slate-800"
+                      : "border-slate-300 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chosen = licenseModalModel;
+                    setLicenseModalModel(null);
+                    void beginDownload(chosen);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Accept & Download</span>
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
