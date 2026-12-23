@@ -1,14 +1,15 @@
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bzip2::read::BzDecoder;
-use flate2::read::GzDecoder;
+use bzip2::read::MultiBzDecoder;
+use flate2::read::MultiGzDecoder;
 use futures_util::StreamExt;
-use reqwest::Client;
+use reqwest::header::RANGE;
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tar::Archive;
@@ -85,6 +86,9 @@ struct BuiltinSpec {
     supports_voice_cloning: bool,
     is_default: bool,
     download_url: &'static str,
+    /// Optional extra files `(filename, url)` fetched into the resolved model root after extraction
+    /// (for example, `lexicon-en-us.txt` required by Kitten TTS under `sherpa-onnx` v2+).
+    companion_files: &'static [(&'static str, &'static str)],
     expected_sha256: Option<&'static str>,
 }
 
@@ -95,13 +99,14 @@ const BUILTIN_TTS_MODELS: &[BuiltinSpec] = &[
         family: TtsModelFamily::Kokoro,
         description: "53 high-quality CPU voices across EN, JA, ZH, ES, FR, HI, IT, and PT with automatic language-to-anime-voice routing.",
         languages: &["EN", "JA", "ZH", "ES", "FR", "HI", "IT", "PT"],
-        size_mb: 335,
+        size_mb: 334,
         license_name: "Apache-2.0",
         license_notice: "Kokoro-82M weights are licensed under the Apache License 2.0 (free for personal & commercial open-source use).",
         requires_license_ack: false,
         supports_voice_cloning: false,
         is_default: true,
         download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
+        companion_files: &[],
         expected_sha256: None,
     },
     BuiltinSpec {
@@ -110,13 +115,14 @@ const BUILTIN_TTS_MODELS: &[BuiltinSpec] = &[
         family: TtsModelFamily::Pocket,
         description: "CPU-friendly zero-shot voice cloning! Upload any 5–10 second clean .wav anime girl clip and PeekChan clones that voice locally.",
         languages: &["EN", "Zero-Shot Clone"],
-        size_mb: 145,
+        size_mb: 94,
         license_name: "CC-BY-4.0",
         license_notice: "Kyutai Pocket TTS ONNX weights are distributed under CC-BY-4.0 (attribution required). Only clone voices you have rights to use.",
         requires_license_ack: true,
         supports_voice_cloning: true,
         is_default: false,
         download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2",
+        companion_files: &[],
         expected_sha256: None,
     },
     BuiltinSpec {
@@ -125,28 +131,33 @@ const BUILTIN_TTS_MODELS: &[BuiltinSpec] = &[
         family: TtsModelFamily::Supertonic,
         description: "Ultra-fast int8 multilingual CPU model covering 31 languages including Vietnamese, Japanese, Korean, French, German, and English.",
         languages: &["VI", "EN", "JA", "KO", "ZH", "FR", "DE", "ES", "+23 more"],
-        size_mb: 185,
+        size_mb: 123,
         license_name: "OpenRAIL-M",
         license_notice: "IMPORTANT: Supertonic 3 model weights are governed by the OpenRAIL-M license, which includes responsible-AI use restrictions. Review and accept the OpenRAIL-M terms before downloading.",
         requires_license_ack: true,
         supports_voice_cloning: false,
         is_default: false,
         download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2",
+        companion_files: &[],
         expected_sha256: None,
     },
     BuiltinSpec {
         id: "kitten-mini-en-v0_8",
         name: "Kitten TTS Mini v0.8 (Ultra-Light)",
         family: TtsModelFamily::Kitten,
-        description: "Compact 82M-parameter int8 ONNX voice model with crisp English delivery and minimal RAM footprint.",
+        description: "Compact 82M-parameter ONNX voice model with crisp English delivery and minimal RAM footprint.",
         languages: &["EN"],
-        size_mb: 83,
+        size_mb: 70,
         license_name: "Apache-2.0",
         license_notice: "Kitten TTS weights are released under the Apache License 2.0.",
         requires_license_ack: false,
         supports_voice_cloning: false,
         is_default: false,
-        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-mini-en-v0_8-int8.tar.bz2",
+        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-mini-en-v0_8.tar.bz2",
+        companion_files: &[(
+            "lexicon-en-us.txt",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-en-us.txt",
+        )],
         expected_sha256: None,
     },
 ];
@@ -315,22 +326,29 @@ impl ModelManager {
         let tts_root = self.tts_root.clone();
         let target_dir = self.model_dir(spec.id);
         let url = spec.download_url.to_string();
+        let companion_files: Vec<(String, String)> = spec
+            .companion_files
+            .iter()
+            .map(|(f, u)| ((*f).to_string(), (*u).to_string()))
+            .collect();
         let expected_sha256 = spec.expected_sha256.map(|s| s.to_string());
         let id = spec.id.to_string();
         let name = spec.name.to_string();
         let family = spec.family;
 
         tauri::async_runtime::spawn(async move {
+            let app_progress = app.clone();
             let res = run_download_and_extract(
-                &app,
                 &tts_root,
                 &target_dir,
                 &id,
                 &name,
                 family,
                 &url,
+                &companion_files,
                 expected_sha256.as_deref(),
                 cancel.clone(),
+                move |payload| emit_progress(&app_progress, payload),
             )
             .await;
 
@@ -509,18 +527,277 @@ enum DownloadErr {
     Failed(String),
 }
 
+const MAX_DOWNLOAD_ATTEMPTS: usize = 3;
+
+fn build_download_client() -> Result<Client, DownloadErr> {
+    Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .user_agent(concat!(
+            "PeekChan/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/Khangle272/PeekChan)"
+        ))
+        .build()
+        .map_err(|e| DownloadErr::Failed(e.to_string()))
+}
+
+fn is_retryable_status(status: StatusCode) -> bool {
+    status == StatusCode::TOO_MANY_REQUESTS
+        || status == StatusCode::REQUEST_TIMEOUT
+        || status.is_server_error()
+}
+
+/// Downloads `url` to `dest_path` with automatic retry and HTTP `Range` resume on transient
+/// network drops or 5xx/429 responses. Returns `(downloaded_bytes, total_bytes)`.
 #[allow(clippy::too_many_arguments)]
-async fn run_download_and_extract(
-    app: &AppHandle,
+async fn download_file_with_resume<F>(
+    client: &Client,
+    url: &str,
+    dest_path: &Path,
+    model_id: &str,
+    label: &str,
+    percent_start: f32,
+    percent_span: f32,
+    cancel: &CancellationToken,
+    on_progress: &F,
+) -> Result<(u64, Option<u64>), DownloadErr>
+where
+    F: Fn(ModelDownloadProgressPayload),
+{
+    let mut downloaded: u64 = 0;
+    let mut expected_total: Option<u64> = None;
+    let started = Instant::now();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    for attempt in 1..=MAX_DOWNLOAD_ATTEMPTS {
+        if cancel.is_cancelled() {
+            let _ = fs::remove_file(dest_path);
+            return Err(DownloadErr::Cancelled);
+        }
+
+        let mut req = client.get(url);
+        if downloaded > 0 {
+            req = req.header(RANGE, format!("bytes={}-", downloaded));
+        }
+
+        let resp_res = tokio::select! {
+            _ = cancel.cancelled() => {
+                let _ = fs::remove_file(dest_path);
+                return Err(DownloadErr::Cancelled);
+            }
+            r = req.send() => r,
+        };
+
+        let resp = match resp_res {
+            Ok(r) => r,
+            Err(e) => {
+                if attempt < MAX_DOWNLOAD_ATTEMPTS {
+                    on_progress(ModelDownloadProgressPayload {
+                        model_id: model_id.to_string(),
+                        status: "downloading".to_string(),
+                        downloaded_bytes: downloaded,
+                        total_bytes: expected_total,
+                        percent: percent_start,
+                        speed_bps: 0,
+                        message: format!(
+                            "Connection hiccup for {}, retrying ({}/{})…",
+                            label,
+                            attempt + 1,
+                            MAX_DOWNLOAD_ATTEMPTS
+                        ),
+                    });
+                    tokio::select! {
+                        _ = cancel.cancelled() => {
+                            let _ = fs::remove_file(dest_path);
+                            return Err(DownloadErr::Cancelled);
+                        }
+                        _ = tokio::time::sleep(Duration::from_secs(attempt as u64 * 2)) => {}
+                    }
+                    continue;
+                }
+                let _ = fs::remove_file(dest_path);
+                let msg = if e.is_connect() || e.is_timeout() {
+                    format!(
+                        "You appear to be offline or the model host is unreachable ({}). Check your internet connection and retry.",
+                        e
+                    )
+                } else {
+                    format!("Download request failed: {}", e)
+                };
+                return Err(DownloadErr::Failed(msg));
+            }
+        };
+
+        let status = resp.status();
+        if !status.is_success() {
+            if is_retryable_status(status) && attempt < MAX_DOWNLOAD_ATTEMPTS {
+                tokio::select! {
+                    _ = cancel.cancelled() => {
+                        let _ = fs::remove_file(dest_path);
+                        return Err(DownloadErr::Cancelled);
+                    }
+                    _ = tokio::time::sleep(Duration::from_secs(attempt as u64 * 2)) => {}
+                }
+                continue;
+            }
+            let _ = fs::remove_file(dest_path);
+            return Err(DownloadErr::Failed(format!(
+                "Model host returned HTTP {} for {}",
+                status, url
+            )));
+        }
+
+        let mut file = if status == StatusCode::PARTIAL_CONTENT && downloaded > 0 {
+            if expected_total.is_none() {
+                expected_total = resp.content_length().map(|rem| downloaded + rem);
+            }
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dest_path)
+                .map_err(|e| DownloadErr::Failed(format!("Failed to reopen temp file: {}", e)))?
+        } else {
+            downloaded = 0;
+            expected_total = resp.content_length();
+            File::create(dest_path)
+                .map_err(|e| DownloadErr::Failed(format!("Failed to create temp archive: {}", e)))?
+        };
+
+        let mut stream = resp.bytes_stream();
+        let mut stream_err: Option<String> = None;
+
+        while let Some(item) = tokio::select! {
+            _ = cancel.cancelled() => {
+                drop(file);
+                let _ = fs::remove_file(dest_path);
+                return Err(DownloadErr::Cancelled);
+            }
+            next = stream.next() => next,
+        } {
+            let chunk = match item {
+                Ok(c) => c,
+                Err(e) => {
+                    stream_err = Some(format!("Network error while downloading: {}", e));
+                    break;
+                }
+            };
+            if let Err(e) = file.write_all(&chunk) {
+                drop(file);
+                let _ = fs::remove_file(dest_path);
+                return Err(DownloadErr::Failed(format!("Disk write error: {}", e)));
+            }
+            downloaded += chunk.len() as u64;
+
+            if last_emit.elapsed() >= Duration::from_millis(180) {
+                last_emit = Instant::now();
+                let elapsed = started.elapsed().as_secs_f64().max(0.05);
+                let speed_bps = (downloaded as f64 / elapsed) as u64;
+                let frac = expected_total
+                    .map(|t| if t > 0 { (downloaded as f32 / t as f32).clamp(0.0, 1.0) } else { 0.0 })
+                    .unwrap_or(0.0);
+                let percent = percent_start + frac * percent_span;
+                on_progress(ModelDownloadProgressPayload {
+                    model_id: model_id.to_string(),
+                    status: "downloading".to_string(),
+                    downloaded_bytes: downloaded,
+                    total_bytes: expected_total,
+                    percent,
+                    speed_bps,
+                    message: format!(
+                        "Downloading {} ({:.1} MB{})…",
+                        label,
+                        downloaded as f64 / (1024.0 * 1024.0),
+                        expected_total
+                            .map(|t| format!(" / {:.1} MB", t as f64 / (1024.0 * 1024.0)))
+                            .unwrap_or_default()
+                    ),
+                });
+            }
+        }
+
+        if let Err(e) = file.flush() {
+            drop(file);
+            let _ = fs::remove_file(dest_path);
+            return Err(DownloadErr::Failed(format!("Flush error: {}", e)));
+        }
+        drop(file);
+
+        if let Some(err_msg) = stream_err {
+            if attempt < MAX_DOWNLOAD_ATTEMPTS {
+                on_progress(ModelDownloadProgressPayload {
+                    model_id: model_id.to_string(),
+                    status: "downloading".to_string(),
+                    downloaded_bytes: downloaded,
+                    total_bytes: expected_total,
+                    percent: percent_start,
+                    speed_bps: 0,
+                    message: format!(
+                        "Download interrupted for {}, resuming ({}/{})…",
+                        label,
+                        attempt + 1,
+                        MAX_DOWNLOAD_ATTEMPTS
+                    ),
+                });
+                tokio::select! {
+                    _ = cancel.cancelled() => {
+                        let _ = fs::remove_file(dest_path);
+                        return Err(DownloadErr::Cancelled);
+                    }
+                    _ = tokio::time::sleep(Duration::from_secs(attempt as u64 * 2)) => {}
+                }
+                continue;
+            }
+            let _ = fs::remove_file(dest_path);
+            return Err(DownloadErr::Failed(err_msg));
+        }
+
+        if let Some(total) = expected_total {
+            if downloaded < total {
+                if attempt < MAX_DOWNLOAD_ATTEMPTS {
+                    tokio::select! {
+                        _ = cancel.cancelled() => {
+                            let _ = fs::remove_file(dest_path);
+                            return Err(DownloadErr::Cancelled);
+                        }
+                        _ = tokio::time::sleep(Duration::from_secs(attempt as u64 * 2)) => {}
+                    }
+                    continue;
+                }
+                let _ = fs::remove_file(dest_path);
+                return Err(DownloadErr::Failed(format!(
+                    "Incomplete download for {}: received {} of {} bytes",
+                    label, downloaded, total
+                )));
+            }
+        }
+
+        return Ok((downloaded, expected_total));
+    }
+
+    let _ = fs::remove_file(dest_path);
+    Err(DownloadErr::Failed(format!(
+        "Download failed for {} after {} attempts",
+        label, MAX_DOWNLOAD_ATTEMPTS
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_download_and_extract<F>(
     tts_root: &Path,
     target_dir: &Path,
     model_id: &str,
     model_name: &str,
     family: TtsModelFamily,
     url: &str,
+    companion_files: &[(String, String)],
     expected_sha256: Option<&str>,
     cancel: CancellationToken,
-) -> Result<String, DownloadErr> {
+    on_progress: F,
+) -> Result<String, DownloadErr>
+where
+    F: Fn(ModelDownloadProgressPayload),
+{
     fs::create_dir_all(tts_root)
         .map_err(|e| DownloadErr::Failed(format!("Failed to create models dir: {}", e)))?;
 
@@ -536,125 +813,53 @@ async fn run_download_and_extract(
     let archive_path = tts_root.join(format!(".{}.download.{}", model_id, tmp_ext));
     let stage_dir = tts_root.join(format!(".{}.staging", model_id));
     let _ = fs::remove_file(&archive_path);
-    let _ = fs::remove_dir_all(&stage_dir);
+    let _ = remove_dir_all_with_retry(&stage_dir);
 
-    emit_progress(
-        app,
-        ModelDownloadProgressPayload {
-            model_id: model_id.to_string(),
-            status: "downloading".to_string(),
-            downloaded_bytes: 0,
-            total_bytes: None,
-            percent: 0.0,
-            speed_bps: 0,
-            message: format!("Connecting to model host for {}…", model_name),
-        },
-    );
+    on_progress(ModelDownloadProgressPayload {
+        model_id: model_id.to_string(),
+        status: "downloading".to_string(),
+        downloaded_bytes: 0,
+        total_bytes: None,
+        percent: 0.0,
+        speed_bps: 0,
+        message: format!("Connecting to model host for {}…", model_name),
+    });
 
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(20))
-        .user_agent(concat!(
-            "PeekChan/",
-            env!("CARGO_PKG_VERSION"),
-            " (https://github.com/Khangle272/PeekChan)"
-        ))
-        .build()
-        .map_err(|e| DownloadErr::Failed(e.to_string()))?;
-
-    let resp = tokio::select! {
-        _ = cancel.cancelled() => return Err(DownloadErr::Cancelled),
-        r = client.get(url).send() => r.map_err(|e| {
-            let msg = if e.is_connect() || e.is_timeout() {
-                format!("You appear to be offline or the model host is unreachable ({}). Check your internet connection and retry.", e)
-            } else {
-                format!("Download request failed: {}", e)
-            };
-            DownloadErr::Failed(msg)
-        })?,
-    };
-
-    if !resp.status().is_success() {
-        return Err(DownloadErr::Failed(format!(
-            "Model host returned HTTP {} for {}",
-            resp.status(),
-            url
-        )));
-    }
-
-    let total_bytes = resp.content_length();
-    let mut file = File::create(&archive_path)
-        .map_err(|e| DownloadErr::Failed(format!("Failed to create temp archive: {}", e)))?;
-    let mut hasher = Sha256::new();
-    let mut downloaded: u64 = 0;
-    let started = Instant::now();
-    let mut last_emit = Instant::now() - Duration::from_secs(1);
-
-    let mut stream = resp.bytes_stream();
-    while let Some(item) = tokio::select! {
-        _ = cancel.cancelled() => {
-            drop(file);
-            let _ = fs::remove_file(&archive_path);
-            return Err(DownloadErr::Cancelled);
-        }
-        next = stream.next() => next,
-    } {
-        let chunk = item.map_err(|e| {
-            let _ = fs::remove_file(&archive_path);
-            DownloadErr::Failed(format!("Network error while downloading: {}", e))
-        })?;
-        file.write_all(&chunk).map_err(|e| {
-            let _ = fs::remove_file(&archive_path);
-            DownloadErr::Failed(format!("Disk write error: {}", e))
-        })?;
-        hasher.update(&chunk);
-        downloaded += chunk.len() as u64;
-
-        if last_emit.elapsed() >= Duration::from_millis(180) {
-            last_emit = Instant::now();
-            let elapsed = started.elapsed().as_secs_f64().max(0.05);
-            let speed_bps = (downloaded as f64 / elapsed) as u64;
-            let percent = total_bytes
-                .map(|t| if t > 0 { (downloaded as f32 / t as f32) * 90.0 } else { 0.0 })
-                .unwrap_or(0.0);
-            emit_progress(
-                app,
-                ModelDownloadProgressPayload {
-                    model_id: model_id.to_string(),
-                    status: "downloading".to_string(),
-                    downloaded_bytes: downloaded,
-                    total_bytes,
-                    percent,
-                    speed_bps,
-                    message: format!(
-                        "Downloading {:.1} MB{}…",
-                        downloaded as f64 / (1024.0 * 1024.0),
-                        total_bytes
-                            .map(|t| format!(" / {:.1} MB", t as f64 / (1024.0 * 1024.0)))
-                            .unwrap_or_default()
-                    ),
-                },
-            );
-        }
-    }
-    file.flush()
-        .map_err(|e| DownloadErr::Failed(format!("Flush error: {}", e)))?;
-    drop(file);
+    let client = build_download_client()?;
+    let main_span = if companion_files.is_empty() { 88.0 } else { 80.0 };
+    let (downloaded, total_bytes) = download_file_with_resume(
+        &client,
+        url,
+        &archive_path,
+        model_id,
+        model_name,
+        0.0,
+        main_span,
+        &cancel,
+        &on_progress,
+    )
+    .await?;
 
     // SHA-256 verification
-    emit_progress(
-        app,
-        ModelDownloadProgressPayload {
-            model_id: model_id.to_string(),
-            status: "verifying".to_string(),
-            downloaded_bytes: downloaded,
-            total_bytes,
-            percent: 92.0,
-            speed_bps: 0,
-            message: "Verifying SHA-256 checksum…".to_string(),
-        },
-    );
+    on_progress(ModelDownloadProgressPayload {
+        model_id: model_id.to_string(),
+        status: "verifying".to_string(),
+        downloaded_bytes: downloaded,
+        total_bytes,
+        percent: 90.0,
+        speed_bps: 0,
+        message: "Verifying SHA-256 checksum…".to_string(),
+    });
 
-    let computed_sha256 = hex_lower(&hasher.finalize());
+    let hash_path = archive_path.clone();
+    let computed_sha256 = tokio::task::spawn_blocking(move || sha256_file(&hash_path))
+        .await
+        .map_err(|e| DownloadErr::Failed(format!("Checksum task panicked: {}", e)))?
+        .map_err(|e| {
+            let _ = fs::remove_file(&archive_path);
+            DownloadErr::Failed(format!("Failed to verify checksum: {}", e))
+        })?;
+
     if let Some(expected) = expected_sha256 {
         if !computed_sha256.eq_ignore_ascii_case(expected.trim()) {
             let _ = fs::remove_file(&archive_path);
@@ -671,18 +876,15 @@ async fn run_download_and_extract(
     }
 
     // Extract archive on blocking thread pool
-    emit_progress(
-        app,
-        ModelDownloadProgressPayload {
-            model_id: model_id.to_string(),
-            status: "extracting".to_string(),
-            downloaded_bytes: downloaded,
-            total_bytes,
-            percent: 95.0,
-            speed_bps: 0,
-            message: "Extracting model archive…".to_string(),
-        },
-    );
+    on_progress(ModelDownloadProgressPayload {
+        model_id: model_id.to_string(),
+        status: "extracting".to_string(),
+        downloaded_bytes: downloaded,
+        total_bytes,
+        percent: 92.0,
+        speed_bps: 0,
+        message: "Extracting model archive…".to_string(),
+    });
 
     let archive_clone = archive_path.clone();
     let stage_clone = stage_dir.clone();
@@ -705,28 +907,64 @@ async fn run_download_and_extract(
     let _ = fs::remove_file(&archive_path);
 
     if let Err(err) = extract_res {
-        let _ = fs::remove_dir_all(&stage_dir);
+        let _ = remove_dir_all_with_retry(&stage_dir);
         return Err(DownloadErr::Failed(format!(
             "Failed to extract archive: {}",
             err
         )));
     }
 
-    if resolve_model_root(&stage_dir).is_none() {
-        let _ = fs::remove_dir_all(&stage_dir);
+    let Some(resolved_stage_root) = resolve_model_root(&stage_dir) else {
+        let _ = remove_dir_all_with_retry(&stage_dir);
         return Err(DownloadErr::Failed(
             "Extracted archive did not contain valid ONNX model files.".to_string(),
         ));
+    };
+
+    // Fetch any required companion files (e.g. English lexicon for Kitten TTS on sherpa-onnx v2+)
+    if !companion_files.is_empty() {
+        let step_span = 5.0 / companion_files.len() as f32;
+        for (idx, (filename, companion_url)) in companion_files.iter().enumerate() {
+            let dest_file = resolved_stage_root.join(filename);
+            if dest_file.exists() {
+                continue;
+            }
+            let start_pct = 93.0 + (idx as f32) * step_span;
+            if let Err(err) = download_file_with_resume(
+                &client,
+                companion_url,
+                &dest_file,
+                model_id,
+                filename,
+                start_pct,
+                step_span,
+                &cancel,
+                &on_progress,
+            )
+            .await
+            {
+                let _ = remove_dir_all_with_retry(&stage_dir);
+                return Err(err);
+            }
+        }
     }
 
-    // Move staged directory atomically into final model directory
-    if target_dir.exists() {
-        let _ = fs::remove_dir_all(target_dir);
+    // Move staged directory into final model directory (with Windows AV/indexer lock retry)
+    let stage_for_move = stage_dir.clone();
+    let target_for_move = target_dir.to_path_buf();
+    let move_res = tokio::task::spawn_blocking(move || {
+        finalize_staged_dir(&stage_for_move, &target_for_move)
+    })
+    .await
+    .map_err(|e| DownloadErr::Failed(format!("Finalize task panicked: {}", e)))?;
+
+    if let Err(e) = move_res {
+        let _ = remove_dir_all_with_retry(&stage_dir);
+        return Err(DownloadErr::Failed(format!(
+            "Failed to finalize model install: {}",
+            e
+        )));
     }
-    fs::rename(&stage_dir, target_dir).map_err(|e| {
-        let _ = fs::remove_dir_all(&stage_dir);
-        DownloadErr::Failed(format!("Failed to finalize model install: {}", e))
-    })?;
 
     let meta = InstalledModelMeta {
         id: model_id.to_string(),
@@ -739,6 +977,65 @@ async fn run_download_and_extract(
     let _ = write_installed_meta(target_dir, &meta);
 
     Ok(computed_sha256)
+}
+
+fn sha256_file(path: &Path) -> io::Result<String> {
+    let file = File::open(path)?;
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex_lower(&hasher.finalize()))
+}
+
+fn remove_dir_all_with_retry(dir: &Path) -> io::Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let mut last_err = None;
+    for attempt in 0..8 {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(80 * (attempt + 1)));
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| io::Error::other("failed to remove directory")))
+}
+
+/// Atomically moves `stage_dir` to `target_dir`, retrying briefly on Windows where Defender or
+/// Search Indexer can temporarily lock freshly unpacked `.onnx` / `espeak-ng-data` files.
+fn finalize_staged_dir(stage_dir: &Path, target_dir: &Path) -> io::Result<()> {
+    if target_dir.exists() {
+        remove_dir_all_with_retry(target_dir)?;
+    }
+
+    let mut last_err = None;
+    for attempt in 0..10 {
+        match fs::rename(stage_dir, target_dir) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(100 * (attempt + 1)));
+            }
+        }
+    }
+
+    // Fallback when rename is blocked by a stubborn file lock or cross-volume move
+    copy_dir_recursive(stage_dir, target_dir).map_err(|copy_err| {
+        last_err.unwrap_or(copy_err)
+    })?;
+    let _ = remove_dir_all_with_retry(stage_dir);
+    Ok(())
 }
 
 fn emit_progress(app: &AppHandle, payload: ModelDownloadProgressPayload) {
@@ -756,14 +1053,16 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 fn extract_tar_bz2(archive_path: &Path, dest: &Path) -> io::Result<()> {
     let file = File::open(archive_path)?;
-    let decoder = BzDecoder::new(file);
+    let reader = BufReader::with_capacity(256 * 1024, file);
+    let decoder = MultiBzDecoder::new(reader);
     let mut archive = Archive::new(decoder);
     unpack_tar_safely(&mut archive, dest)
 }
 
 fn extract_tar_gz(archive_path: &Path, dest: &Path) -> io::Result<()> {
     let file = File::open(archive_path)?;
-    let decoder = GzDecoder::new(file);
+    let reader = BufReader::with_capacity(256 * 1024, file);
+    let decoder = MultiGzDecoder::new(reader);
     let mut archive = Archive::new(decoder);
     unpack_tar_safely(&mut archive, dest)
 }
@@ -1024,5 +1323,47 @@ mod tests {
         assert!(imported.installed);
         assert_eq!(imported.family, TtsModelFamily::Vits);
         assert!(mgr.list_models().iter().any(|m| m.id == imported.id));
+    }
+
+    #[test]
+    fn builtin_catalog_urls_and_companion_files_are_valid() {
+        let mut seen = std::collections::HashSet::new();
+        for spec in BUILTIN_TTS_MODELS {
+            assert!(seen.insert(spec.id), "duplicate builtin model id {}", spec.id);
+            assert!(
+                spec.download_url.starts_with("https://"),
+                "expected HTTPS URL for {}",
+                spec.id
+            );
+            for (filename, url) in spec.companion_files {
+                assert!(!filename.is_empty());
+                assert!(url.starts_with("https://"));
+            }
+        }
+        let kitten = BUILTIN_TTS_MODELS
+            .iter()
+            .find(|s| s.id == "kitten-mini-en-v0_8")
+            .expect("kitten model should exist");
+        assert!(kitten.download_url.ends_with("/kitten-mini-en-v0_8.tar.bz2"));
+        assert!(kitten
+            .companion_files
+            .iter()
+            .any(|(name, _)| *name == "lexicon-en-us.txt"));
+    }
+
+    #[test]
+    fn finalize_staged_dir_replaces_existing_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stage = tmp.path().join(".model.staging");
+        let target = tmp.path().join("model");
+        fs::create_dir_all(&stage).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("old.txt"), b"old").unwrap();
+        fs::write(stage.join("new.txt"), b"new").unwrap();
+
+        finalize_staged_dir(&stage, &target).unwrap();
+        assert!(!stage.exists());
+        assert!(!target.join("old.txt").exists());
+        assert_eq!(fs::read(target.join("new.txt")).unwrap(), b"new");
     }
 }
