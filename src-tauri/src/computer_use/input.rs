@@ -404,28 +404,282 @@ pub fn clipboard_write_text(text: &str) -> Result<String, String> {
     Ok(format!("Wrote {} characters to clipboard", text.chars().count()))
 }
 
-/// Safely opens a URL or launches an application via `tauri-plugin-opener`.
-pub fn open_app_or_url_safe(app: &tauri::AppHandle, target: &str) -> Result<String, String> {
-    use tauri_plugin_opener::OpenerExt;
+/// Classification of a validated `open_app_or_url` target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidatedOpenTarget<'a> {
+    /// An allowlisted web or email URL (`http://`, `https://`, or `mailto:`).
+    Url(&'a str),
+    /// A local application name or file path that passed shell/script/UNC/ADS safety checks.
+    LocalPath(&'a str),
+}
 
+/// Shell interpreters, script engines, and administrative LOLBins that must never be launched
+/// through `open_app_or_url` (shell execution belongs strictly to `run_shell_command`).
+const BLOCKED_OPEN_EXECUTABLES: &[&str] = &[
+    "cmd",
+    "command",
+    "powershell",
+    "pwsh",
+    "wscript",
+    "cscript",
+    "mshta",
+    "rundll32",
+    "regsvr32",
+    "msiexec",
+    "certutil",
+    "bitsadmin",
+    "conhost",
+    "wt",
+    "wsl",
+    "bash",
+    "sh",
+    "zsh",
+    "fish",
+    "csh",
+    "tcsh",
+    "ksh",
+    "dash",
+    "osascript",
+    "terminal",
+    "iterm",
+    "iterm2",
+    "regedit",
+    "reg",
+    "schtasks",
+    "sc",
+    "wmic",
+    "forfiles",
+    "pcalua",
+];
+
+/// Script, shortcut, installer, and executable-handler extensions blocked in `open_app_or_url`.
+const BLOCKED_OPEN_EXTENSIONS: &[&str] = &[
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "psd1",
+    "ps1xml",
+    "pssc",
+    "vbs",
+    "vbe",
+    "vb",
+    "vba",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "lnk",
+    "url",
+    "pif",
+    "scr",
+    "com",
+    "msi",
+    "msp",
+    "mst",
+    "cpl",
+    "inf",
+    "reg",
+    "msc",
+    "jar",
+    "jnlp",
+    "sh",
+    "bash",
+    "zsh",
+    "csh",
+    "ksh",
+    "command",
+    "tool",
+    "workflow",
+    "scpt",
+    "applescript",
+    "py",
+    "pyw",
+    "rb",
+    "pl",
+    "php",
+    "scf",
+    "desktop",
+    "application",
+    "appref-ms",
+    "settingcontent-ms",
+    "diagcab",
+    "dll",
+    "ocx",
+    "sys",
+];
+
+fn is_windows_drive_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
+fn is_rfc3986_scheme(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+fn check_local_segment(segment: &str) -> Result<(), String> {
+    // Windows ShellExecuteW strips trailing dots and spaces when resolving filenames/extensions.
+    let cleaned = segment
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_ascii_lowercase();
+    if cleaned.is_empty() {
+        return Ok(());
+    }
+
+    let stem = cleaned
+        .strip_suffix(".exe")
+        .or_else(|| cleaned.strip_suffix(".com"))
+        .or_else(|| cleaned.strip_suffix(".app"))
+        .unwrap_or(&cleaned);
+
+    if BLOCKED_OPEN_EXECUTABLES.contains(&cleaned.as_str())
+        || BLOCKED_OPEN_EXECUTABLES.contains(&stem)
+    {
+        return Err(format!(
+            "Blocked shell or system interpreter '{}' in open_app_or_url (use run_shell_command when enabled).",
+            segment
+        ));
+    }
+
+    if let Some((_, ext)) = cleaned.rsplit_once('.') {
+        if BLOCKED_OPEN_EXTENSIONS.contains(&ext) {
+            return Err(format!(
+                "Blocked script or executable handler extension '.{}' in open_app_or_url.",
+                ext
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Validates and classifies a target for `open_app_or_url`.
+///
+/// Enforces:
+/// - Only `http://`, `https://`, and `mailto:` URI schemes are permitted (case-insensitive).
+/// - UNC/network/device paths (`\\...`, `//...`), control characters, NTFS Alternate Data Streams,
+///   shell/script interpreters, and dangerous script/shortcut/installer extensions are rejected.
+pub fn validate_open_target(target: &str) -> Result<ValidatedOpenTarget<'_>, String> {
     let trimmed = target.trim();
     if trimmed.is_empty() {
         return Err("Target URL or application cannot be empty".to_string());
     }
 
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("mailto:")
-    {
-        app.opener()
-            .open_url(trimmed, None::<&str>)
-            .map_err(|e| format!("Failed to open URL '{}': {}", trimmed, e))?;
-        Ok(format!("Opened URL: {}", trimmed))
-    } else {
-        app.opener()
-            .open_path(trimmed, None::<&str>)
-            .map_err(|e| format!("Failed to launch '{}': {}", trimmed, e))?;
-        Ok(format!("Opened application/path: {}", trimmed))
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("Target contains disallowed control characters.".to_string());
+    }
+
+    if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        return Err(
+            "Blocked network/UNC or device path in open_app_or_url.".to_string(),
+        );
+    }
+
+    let has_drive_prefix = is_windows_drive_prefix(trimmed);
+
+    // Check URI scheme before any path separator when this is not a Windows drive path (`C:\...`).
+    if !has_drive_prefix {
+        let first_sep = trimmed.find(['/', '\\']);
+        if let Some(colon_idx) = trimmed.find(':') {
+            if first_sep.map_or(true, |sep| colon_idx < sep) {
+                let before = &trimmed[..colon_idx];
+                let after = &trimmed[colon_idx + 1..];
+                if is_rfc3986_scheme(before) {
+                    let scheme = before.to_ascii_lowercase();
+                    if scheme == "http" || scheme == "https" {
+                        if !after.starts_with("//") {
+                            return Err(format!(
+                                "Malformed {} URL in open_app_or_url (expected '{}://host').",
+                                scheme, scheme
+                            ));
+                        }
+                        if trimmed.chars().any(char::is_whitespace) {
+                            return Err(
+                                "URL in open_app_or_url cannot contain whitespace.".to_string()
+                            );
+                        }
+                        let rest = &after[2..];
+                        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+                        let host_part = authority.rsplit('@').next().unwrap_or("");
+                        if host_part.is_empty() {
+                            return Err("URL in open_app_or_url must include a host.".to_string());
+                        }
+                        return Ok(ValidatedOpenTarget::Url(trimmed));
+                    } else if scheme == "mailto" {
+                        if after.is_empty() || trimmed.chars().any(char::is_whitespace) {
+                            return Err(
+                                "Malformed mailto: URL in open_app_or_url.".to_string()
+                            );
+                        }
+                        return Ok(ValidatedOpenTarget::Url(trimmed));
+                    } else {
+                        return Err(format!(
+                            "Blocked disallowed URI scheme '{}:' in open_app_or_url (only http://, https://, and mailto: are permitted).",
+                            scheme
+                        ));
+                    }
+                } else {
+                    return Err(
+                        "Blocked target with invalid colon/scheme syntax in open_app_or_url."
+                            .to_string(),
+                    );
+                }
+            }
+        }
+    }
+
+    // For local targets, reject any colon outside index 1 of a valid `X:\` / `X:/` drive prefix
+    // (blocks Windows NTFS Alternate Data Streams like `file.txt:evil.exe` and drive-relative `C:cmd`).
+    let rest_after_drive = if has_drive_prefix { &trimmed[2..] } else { trimmed };
+    if rest_after_drive.contains(':') {
+        return Err(
+            "Blocked target containing an unexpected ':' (disallowed stream or scheme syntax)."
+                .to_string(),
+        );
+    }
+
+    if trimmed.contains('"') || trimmed.contains('`') {
+        return Err("Blocked quoted or backtick-escaped target in open_app_or_url.".to_string());
+    }
+
+    // Inspect the full path basename as well as the first whitespace-delimited token's basename
+    // (blocks both `C:\Windows\System32\powershell.exe` and `powershell -Command ...`).
+    if let Some(last_seg) = trimmed.rsplit(['/', '\\']).next() {
+        check_local_segment(last_seg)?;
+    }
+    if let Some(first_tok) = trimmed.split_whitespace().next() {
+        if let Some(tok_seg) = first_tok.rsplit(['/', '\\']).next() {
+            check_local_segment(tok_seg)?;
+        }
+    }
+
+    Ok(ValidatedOpenTarget::LocalPath(trimmed))
+}
+
+/// Safely opens a URL or launches an application via `tauri-plugin-opener`.
+pub fn open_app_or_url_safe(app: &tauri::AppHandle, target: &str) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    match validate_open_target(target)? {
+        ValidatedOpenTarget::Url(url) => {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| format!("Failed to open URL '{}': {}", url, e))?;
+            Ok(format!("Opened URL: {}", url))
+        }
+        ValidatedOpenTarget::LocalPath(path) => {
+            app.opener()
+                .open_path(path, None::<&str>)
+                .map_err(|e| format!("Failed to launch '{}': {}", path, e))?;
+            Ok(format!("Opened application/path: {}", path))
+        }
     }
 }
 

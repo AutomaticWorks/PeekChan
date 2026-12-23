@@ -21,8 +21,8 @@ use crate::computer_use::accessibility::{
 use crate::computer_use::input::{
     clipboard_read_text, clipboard_write_text, detect_mouse_grab, execute_keyboard_action,
     execute_mouse_action, get_cursor_position, open_app_or_url_safe, parse_enigo_key,
-    release_all_modifiers, run_shell_command_checked, KeyboardActionParams, MouseActionParams,
-    MOUSE_GRAB_THRESHOLD_PX,
+    release_all_modifiers, run_shell_command_checked, validate_open_target, KeyboardActionParams,
+    MouseActionParams, ValidatedOpenTarget, MOUSE_GRAB_THRESHOLD_PX,
 };
 use enigo::Key;
 use crate::computer_use::screen::{
@@ -262,6 +262,11 @@ impl ComputerUseManager {
 
     pub fn clear_session_allowlist(&self) {
         crate::lock_unpoisoned(&self.session_allowlist).clear();
+    }
+
+    pub fn has_active_work(&self) -> bool {
+        !crate::lock_unpoisoned(&self.pending_confirmations).is_empty()
+            || crate::lock_unpoisoned(&self.last_expected_cursor).is_some()
     }
 
     /// Resolves a pending inline speech-bubble confirmation or mouse-grab prompt.
@@ -1119,6 +1124,36 @@ pub fn evaluate_tool_policy(
         };
     }
 
+    // Validate open_app_or_url targets against scheme/UNC/shell/script bypasses and require
+    // explicit confirmation for local launches even in Autonomous mode.
+    if tool_name == "open_app_or_url" {
+        let target = args
+            .get("target")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        match validate_open_target(target) {
+            Err(reason) => return PolicyVerdict::Blocked(reason),
+            Ok(ValidatedOpenTarget::LocalPath(local_target)) => {
+                if text_matches_blocked_shell_patterns(local_target, safety) {
+                    return PolicyVerdict::Blocked(
+                        "Launch target matched a blocked safety pattern.".to_string(),
+                    );
+                }
+                let (title, description, detail) = describe_confirmation(tool_name, args);
+                return PolicyVerdict::NeedsConfirmation {
+                    risk: ActionRiskLevel::Destructive,
+                    title,
+                    description,
+                    detail,
+                    session_key: "tool:open_app_or_url".to_string(),
+                    allow_session: false,
+                };
+            }
+            Ok(ValidatedOpenTarget::Url(_)) => {}
+        }
+    }
+
     let risk = classify_risk_with_safety(tool_name, args, safety);
     let session_key = format!("tool:{}", tool_name);
 
@@ -1173,6 +1208,90 @@ fn matches_text_pattern(lower: &str, normalized: &str, pattern: &str) -> bool {
     lower.contains(&raw_pat) || (!norm_pat.is_empty() && normalized.contains(&norm_pat))
 }
 
+const DESTRUCTIVE_TEXT_PATTERNS: &[&str] = &[
+    "rm -rf",
+    "del /",
+    "sudo ",
+    "format ",
+    "drop table",
+    "shutdown",
+];
+
+fn text_matches_destructive_patterns(text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    let normalized = normalize_shell_for_blocklist(&lower);
+    DESTRUCTIVE_TEXT_PATTERNS
+        .iter()
+        .any(|pat| matches_text_pattern(&lower, &normalized, pat))
+}
+
+fn text_matches_blocked_shell_patterns(text: &str, safety: &SafetyConfig) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    let normalized = normalize_shell_for_blocklist(&lower);
+    safety
+        .blocked_shell_patterns
+        .iter()
+        .any(|pattern| matches_text_pattern(&lower, &normalized, pattern))
+}
+
+fn extract_key_press_names(args: &Value) -> Vec<String> {
+    // Mirror `execute_keyboard_action`: fall back to `text` when `keys` is absent/empty
+    let keys_arr: Vec<String> = args
+        .get("keys")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !keys_arr.is_empty() {
+        keys_arr
+    } else if let Some(single) = args.get("text").and_then(|v| v.as_str()) {
+        vec![single.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Reconstructs the text typed by a sequential `key_press` sequence, preserving each
+/// line submitted via `Key::Return` so trailing backspaces cannot erase an already-submitted line.
+fn reconstruct_key_press_text(keys: &[Key]) -> String {
+    let mut submitted = String::new();
+    let mut current = String::new();
+    for key in keys {
+        match key {
+            Key::Unicode(ch) => current.push(*ch),
+            Key::Space => current.push(' '),
+            Key::Tab => current.push('\t'),
+            Key::Return => {
+                if !submitted.is_empty() {
+                    submitted.push('\n');
+                }
+                submitted.push_str(&current);
+                current.clear();
+            }
+            Key::Backspace => {
+                current.pop();
+            }
+            _ => {}
+        }
+    }
+    if !current.is_empty() {
+        if !submitted.is_empty() {
+            submitted.push('\n');
+        }
+        submitted.push_str(&current);
+    }
+    submitted
+}
+
 fn classify_risk_with_safety(
     tool_name: &str,
     args: &Value,
@@ -1189,17 +1308,15 @@ fn classify_risk_with_safety(
         .trim()
         .to_ascii_lowercase();
     if action == "type_text" {
-        let text_lower = args
-            .get("text")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let text_normalized = normalize_shell_for_blocklist(&text_lower);
-        if safety
-            .blocked_shell_patterns
-            .iter()
-            .any(|pattern| matches_text_pattern(&text_lower, &text_normalized, pattern))
-        {
+        let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        if text_matches_blocked_shell_patterns(text, safety) {
+            return ActionRiskLevel::Destructive;
+        }
+    } else if action == "key_press" {
+        let effective_keys = extract_key_press_names(args);
+        let parsed = parse_normalized_keys(&effective_keys);
+        let reconstructed = reconstruct_key_press_text(&parsed);
+        if text_matches_blocked_shell_patterns(&reconstructed, safety) {
             return ActionRiskLevel::Destructive;
         }
     }
@@ -1244,8 +1361,12 @@ pub fn classify_risk(tool_name: &str, args: &Value) -> ActionRiskLevel {
                 let has_alt_f4 = has(Key::Alt) && has(Key::F4);
                 let has_close_or_quit = (has(Key::Meta) || has(Key::Control))
                     && (has(Key::Unicode('q')) || has(Key::Unicode('w')));
-                let has_os_launcher =
-                    has(Key::Meta) && (has(Key::Unicode('r')) || has(Key::Unicode('x')));
+                let has_os_launcher = (has(Key::Meta)
+                    && (has(Key::Unicode('r')) || has(Key::Unicode('x')) || has(Key::Space)))
+                    || (has(Key::Control) && has(Key::Shift) && has(Key::Escape))
+                    || (has(Key::Control) && has(Key::Escape))
+                    || (has(Key::Control) && has(Key::Alt) && has(Key::Unicode('t')))
+                    || (has(Key::Alt) && has(Key::F2));
                 let has_force_quit = has(Key::Meta) && has(Key::Alt) && has(Key::Escape);
 
                 if has_delete
@@ -1257,45 +1378,18 @@ pub fn classify_risk(tool_name: &str, args: &Value) -> ActionRiskLevel {
                     return ActionRiskLevel::Destructive;
                 }
             } else if action == "key_press" {
-                // Mirror `execute_keyboard_action`: fall back to `text` when `keys` is absent/empty
-                let keys_arr: Vec<String> = args
-                    .get("keys")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(str::to_string))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let effective_keys: Vec<String> = if !keys_arr.is_empty() {
-                    keys_arr
-                } else if let Some(single) = args.get("text").and_then(|v| v.as_str()) {
-                    vec![single.to_string()]
-                } else {
-                    Vec::new()
-                };
-                if parse_normalized_keys(&effective_keys).contains(&Key::Delete) {
+                let effective_keys = extract_key_press_names(args);
+                let parsed = parse_normalized_keys(&effective_keys);
+                if parsed.contains(&Key::Delete) || parsed.contains(&Key::Meta) {
+                    return ActionRiskLevel::Destructive;
+                }
+                let reconstructed = reconstruct_key_press_text(&parsed);
+                if text_matches_destructive_patterns(&reconstructed) {
                     return ActionRiskLevel::Destructive;
                 }
             } else if action == "type_text" {
-                let lower = args
-                    .get("text")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                let normalized = normalize_shell_for_blocklist(&lower);
-                const DESTRUCTIVE_TEXT_PATTERNS: &[&str] = &[
-                    "rm -rf",
-                    "del /",
-                    "sudo ",
-                    "format ",
-                    "drop table",
-                    "shutdown",
-                ];
-                let matches_destructive = DESTRUCTIVE_TEXT_PATTERNS
-                    .iter()
-                    .any(|pat| matches_text_pattern(&lower, &normalized, pat));
-                if matches_destructive {
+                let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                if text_matches_destructive_patterns(text) {
                     return ActionRiskLevel::Destructive;
                 }
             }
@@ -1969,7 +2063,11 @@ mod tests {
                 ),
                 (
                     "open_app_or_url",
-                    json!({"target": "powershell.exe"}),
+                    json!({"target": "https://example.com"}),
+                ),
+                (
+                    "open_app_or_url",
+                    json!({"target": "notepad.exe"}),
                 ),
                 (
                     "clipboard_write",
@@ -1997,6 +2095,248 @@ mod tests {
                     args
                 );
             }
+        }
+    }
+
+    #[test]
+    fn open_app_or_url_blocks_shells_scripts_unc_and_disallowed_schemes_and_prompts_local_in_autonomous()
+    {
+        let mut safety = SafetyConfig {
+            confirmation_tier: SafetyConfirmationTier::Autonomous,
+            allow_shell_command: false,
+            ..Default::default()
+        };
+        safety.blocked_shell_patterns.push("eviltool".into());
+        let allowlist = HashSet::new();
+
+        // Dangerous targets must be hard-blocked across ALL tiers (including Autonomous)
+        for blocked_target in [
+            "",
+            "   ",
+            "cmd",
+            "cmd.exe",
+            "cmd.exe.",
+            "C:\\Windows\\System32\\cmd.exe",
+            "powershell",
+            "powershell.exe",
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            "powershell -NoProfile -Command whoami",
+            "pwsh.exe",
+            "wscript.exe",
+            "mshta.exe",
+            "/bin/sh",
+            "/bin/bash -c id",
+            "/Applications/Utilities/Terminal.app",
+            "C:\\Temp\\payload.bat",
+            "C:\\Temp\\payload.ps1",
+            "C:\\Temp\\payload.vbs",
+            "C:\\Temp\\payload.hta",
+            "C:\\Temp\\shortcut.lnk",
+            "C:\\Temp\\installer.msi",
+            "C:\\Temp\\payload.bat. ",
+            "/tmp/run.sh",
+            "\\\\attacker.example\\share\\payload.exe",
+            "//attacker.example/share/file.txt",
+            "\\\\?\\C:\\Windows\\System32\\notepad.exe",
+            "file:///etc/passwd",
+            "FILE:///C:/Windows/System32/calc.exe",
+            "ms-msdt:/id PCWDiagnostic",
+            "search-ms:query=test",
+            "javascript:alert(1)",
+            "C:\\Users\\alice\\notes.txt:evil.exe",
+            "C:notepad.exe",
+            "\"notepad.exe\"",
+            "https://example.com\nX-Injected: 1",
+            "https://example.com/with space",
+            "https://",
+            "mailto:",
+            "C:\\Tools\\eviltool.exe",
+        ] {
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "open_app_or_url",
+                        &json!({ "target": blocked_target }),
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::Blocked(_)
+                ),
+                "Expected open_app_or_url to hard-block: {:?}",
+                blocked_target
+            );
+            // Also verify direct validator blocks non-blocklist targets (except user custom pattern)
+            if !blocked_target.contains("eviltool") {
+                assert!(
+                    validate_open_target(blocked_target).is_err(),
+                    "Expected validate_open_target to reject: {:?}",
+                    blocked_target
+                );
+            }
+        }
+
+        // Benign local applications/files MUST still prompt (allow_session=false) even in Autonomous mode
+        for local_target in [
+            "notepad.exe",
+            "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+            "C:\\Users\\alice\\Documents\\notes.txt",
+            "/Applications/Safari.app",
+        ] {
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "open_app_or_url",
+                        &json!({ "target": local_target }),
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Destructive,
+                        allow_session: false,
+                        ..
+                    }
+                ),
+                "Expected local launch to require confirmation in Autonomous mode: {:?}",
+                local_target
+            );
+        }
+
+        // Benign web/mailto URLs (including uppercase schemes) are allowed in Autonomous mode,
+        // and require Destructive confirmation in AskOnDestructive.
+        for safe_url in [
+            "https://example.com/docs",
+            "HTTPS://Example.COM/path?q=1",
+            "http://localhost:3000",
+            "mailto:alice@example.com",
+            "MAILTO:alice@example.com",
+        ] {
+            assert_eq!(
+                evaluate_tool_policy(
+                    "open_app_or_url",
+                    &json!({ "target": safe_url }),
+                    AppMode::ComputerUse,
+                    &safety,
+                    &allowlist
+                ),
+                PolicyVerdict::Allow,
+                "Expected valid URL to be allowed in Autonomous mode: {:?}",
+                safe_url
+            );
+
+            let ask_destructive = SafetyConfig::default();
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "open_app_or_url",
+                        &json!({ "target": safe_url }),
+                        AppMode::ComputerUse,
+                        &ask_destructive,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Destructive,
+                        allow_session: false,
+                        ..
+                    }
+                ),
+                "Expected valid URL to require confirmation in AskOnDestructive: {:?}",
+                safe_url
+            );
+        }
+    }
+
+    #[test]
+    fn key_press_sequences_and_os_launcher_chords_cannot_bypass_destructive_confirmation() {
+        let mut safety = SafetyConfig::default(); // AskOnDestructive
+        safety.blocked_shell_patterns.push("kubectl delete".into());
+        let allowlist = HashSet::new();
+
+        // Additional OS launcher / task manager / terminal chords
+        for launcher_chord in [
+            vec!["cmd", "space"],
+            vec!["meta", "space"],
+            vec!["super", "space"],
+            vec!["ctrl", "shift", "esc"],
+            vec!["ctrl", "esc"],
+            vec!["ctrl", "alt", "t"],
+            vec!["alt", "f2"],
+        ] {
+            let args = json!({ "action": "hotkey", "keys": launcher_chord });
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "keyboard_action",
+                        &args,
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Destructive,
+                        allow_session: false,
+                        ..
+                    }
+                ),
+                "Expected Destructive confirmation for launcher chord: {:?}",
+                args
+            );
+        }
+
+        // Standalone Meta/Win key_press and key-by-key destructive / blocked commands
+        for kp_args in [
+            json!({ "action": "key_press", "keys": ["win"] }),
+            json!({ "action": "key_press", "text": "super" }),
+            json!({ "action": "key_press", "keys": ["r", "m", "space", "-", "r", "f", "space", "/", "enter"] }),
+            json!({ "action": "key_press", "keys": ["r", "m", "space", "-", "r", "f", "enter", "backspace", "backspace"] }),
+            json!({ "action": "key_press", "keys": ["s", "h", "u", "t", "d", "o", "w", "n", "enter"] }),
+            json!({
+                "action": "key_press",
+                "keys": ["k", "u", "b", "e", "c", "t", "l", "space", "d", "e", "l", "e", "t", "e", "enter"]
+            }),
+        ] {
+            assert!(
+                matches!(
+                    evaluate_tool_policy(
+                        "keyboard_action",
+                        &kp_args,
+                        AppMode::ComputerUse,
+                        &safety,
+                        &allowlist
+                    ),
+                    PolicyVerdict::NeedsConfirmation {
+                        risk: ActionRiskLevel::Destructive,
+                        allow_session: false,
+                        ..
+                    }
+                ),
+                "Expected Destructive confirmation for key_press bypass attempt: {:?}",
+                kp_args
+            );
+        }
+
+        // Benign key_press & normal editing hotkeys remain Low risk
+        for safe_args in [
+            json!({ "action": "key_press", "keys": ["enter"] }),
+            json!({ "action": "key_press", "keys": ["tab", "enter"] }),
+            json!({ "action": "key_press", "keys": ["h", "e", "l", "l", "o"] }),
+            json!({ "action": "hotkey", "keys": ["ctrl", "c"] }),
+            json!({ "action": "hotkey", "keys": ["cmd", "s"] }),
+            json!({ "action": "hotkey", "keys": ["ctrl", "l"] }),
+        ] {
+            assert_eq!(
+                evaluate_tool_policy(
+                    "keyboard_action",
+                    &safe_args,
+                    AppMode::ComputerUse,
+                    &safety,
+                    &allowlist
+                ),
+                PolicyVerdict::Allow,
+                "Expected benign keyboard_action to stay Low risk: {:?}",
+                safe_args
+            );
         }
     }
 
