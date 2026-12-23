@@ -10,7 +10,10 @@ use crate::computer_use::accessibility::{
 use crate::computer_use::{
     ActionAuditEntry, ConfirmationDecision, DesktopObservationTestResult,
 };
-use crate::config::{AppConfig, AppMode, LlmProviderKind, TtsEngineKind, DEFAULT_SYSTEM_PROMPT};
+use crate::config::{
+    AppConfig, AppMode, LlmProviderKind, SafetyConfig, SafetyConfirmationTier, TtsEngineKind,
+    DEFAULT_SYSTEM_PROMPT,
+};
 use crate::llm::secrets::{ApiKeyStatus, NamedSecretStatus};
 use crate::llm::{create_provider, ConnectionTestResult, ModelInfo};
 use crate::stt::model_manager::SttModelCatalogEntry;
@@ -29,6 +32,24 @@ pub fn get_config(state: State<'_, AppState>) -> AppConfig {
     lock_unpoisoned(&state.config).clone()
 }
 
+fn confirmation_tier_strictness(tier: SafetyConfirmationTier) -> u8 {
+    match tier {
+        SafetyConfirmationTier::Autonomous => 0,
+        SafetyConfirmationTier::AskOnDestructive => 1,
+        SafetyConfirmationTier::AskBeforeEveryAction => 2,
+    }
+}
+
+pub(crate) fn is_safety_tightened(prev: &SafetyConfig, next: &SafetyConfig) -> bool {
+    confirmation_tier_strictness(next.confirmation_tier)
+        > confirmation_tier_strictness(prev.confirmation_tier)
+        || (prev.allow_shell_command && !next.allow_shell_command)
+        || (prev.allow_screen_peek_in_chat_mode && !next.allow_screen_peek_in_chat_mode)
+        || next.max_agent_steps < prev.max_agent_steps
+        || next.blocked_shell_patterns != prev.blocked_shell_patterns
+        || next.allowed_shell_prefixes != prev.allowed_shell_prefixes
+}
+
 #[tauri::command]
 pub fn update_config(
     app: AppHandle,
@@ -36,19 +57,32 @@ pub fn update_config(
     new_config: AppConfig,
 ) -> Result<AppConfig, String> {
     let sanitized = new_config.sanitized();
-    let prev = lock_unpoisoned(&state.config).clone();
+    let prev = {
+        let mut cfg = lock_unpoisoned(&state.config);
+        let prev = cfg.clone();
+        sanitized
+            .save(&state.app_data_dir)
+            .map_err(|e| e.to_string())?;
+        *cfg = sanitized.clone();
+        prev
+    };
 
-    sanitized
-        .save(&state.app_data_dir)
-        .map_err(|e| e.to_string())?;
-
-    *lock_unpoisoned(&state.config) = sanitized.clone();
+    let mode_downgraded = prev.mode == AppMode::ComputerUse && sanitized.mode == AppMode::ChatOnly;
+    let safety_tightened = is_safety_tightened(&prev.safety, &sanitized.safety);
 
     if sanitized.mode == AppMode::ChatOnly
         || sanitized.mode != prev.mode
         || sanitized.safety.confirmation_tier != prev.safety.confirmation_tier
+        || safety_tightened
     {
         state.computer_use.clear_session_allowlist();
+    }
+
+    if mode_downgraded || safety_tightened {
+        let aborted = state.chat.abort_active();
+        if aborted || state.computer_use.has_active_work() {
+            state.computer_use.emergency_stop(&app, false);
+        }
     }
 
     if sanitized.overlay.avatar_size != prev.overlay.avatar_size {
@@ -92,14 +126,21 @@ pub fn set_app_mode(
     state: State<'_, AppState>,
     mode: AppMode,
 ) -> Result<AppConfig, String> {
-    let updated = {
+    let (prev_mode, updated) = {
         let mut cfg = lock_unpoisoned(&state.config);
+        let prev_mode = cfg.mode;
         cfg.mode = mode;
         cfg.save(&state.app_data_dir).map_err(|e| e.to_string())?;
-        cfg.clone()
+        (prev_mode, cfg.clone())
     };
     if mode == AppMode::ChatOnly {
         state.computer_use.clear_session_allowlist();
+        if prev_mode != AppMode::ChatOnly {
+            let aborted = state.chat.abort_active();
+            if aborted || state.computer_use.has_active_work() {
+                state.computer_use.emergency_stop(&app, false);
+            }
+        }
     }
     let _ = app.emit("peekchan://config-updated", &updated);
     Ok(updated)
@@ -1009,4 +1050,60 @@ pub fn trigger_emergency_stop(app: AppHandle, state: State<'_, AppState>) {
     state.tts.stop_and_clear(Some(&app));
     state.stt.stop_all_capture(Some(&app));
     let _ = app.emit("peekchan://emergency-stop", "Stopped! Hands off the keyboard!");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_when_safety_config_is_tightened() {
+        let base = SafetyConfig {
+            allow_screen_peek_in_chat_mode: true,
+            confirmation_tier: SafetyConfirmationTier::Autonomous,
+            allow_shell_command: true,
+            allowed_shell_prefixes: vec!["git status".into()],
+            blocked_shell_patterns: vec!["rm -rf".into()],
+            max_agent_steps: 15,
+            kill_switch_shortcut: "Ctrl+Shift+Escape".into(),
+        };
+
+        // Identical config is not tightened
+        assert!(!is_safety_tightened(&base, &base));
+
+        // Stricter confirmation tier
+        let mut stricter_tier = base.clone();
+        stricter_tier.confirmation_tier = SafetyConfirmationTier::AskOnDestructive;
+        assert!(is_safety_tightened(&base, &stricter_tier));
+
+        let mut strictest_tier = stricter_tier.clone();
+        strictest_tier.confirmation_tier = SafetyConfirmationTier::AskBeforeEveryAction;
+        assert!(is_safety_tightened(&stricter_tier, &strictest_tier));
+
+        // Relaxing tier is not tightening
+        assert!(!is_safety_tightened(&strictest_tier, &stricter_tier));
+
+        // Disabling shell commands or screen peek
+        let mut no_shell = base.clone();
+        no_shell.allow_shell_command = false;
+        assert!(is_safety_tightened(&base, &no_shell));
+
+        let mut no_peek = base.clone();
+        no_peek.allow_screen_peek_in_chat_mode = false;
+        assert!(is_safety_tightened(&base, &no_peek));
+
+        // Lowering max_agent_steps
+        let mut lower_steps = base.clone();
+        lower_steps.max_agent_steps = 5;
+        assert!(is_safety_tightened(&base, &lower_steps));
+
+        // Updating blocked patterns or allowed prefixes
+        let mut more_blocked = base.clone();
+        more_blocked.blocked_shell_patterns.push("curl".into());
+        assert!(is_safety_tightened(&base, &more_blocked));
+
+        let mut fewer_prefixes = base.clone();
+        fewer_prefixes.allowed_shell_prefixes.clear();
+        assert!(is_safety_tightened(&base, &fewer_prefixes));
+    }
 }

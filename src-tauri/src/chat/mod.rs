@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +18,7 @@ use crate::chat::history::{ChatHistoryEntry, ChatHistoryStore};
 use crate::chat::mood_parser::{MoodEvent, MoodParser};
 use crate::chat::sentence_buffer::SentenceBuffer;
 use crate::computer_use::{tools_for_mode, ComputerUseManager};
-use crate::config::{AppConfig, LlmProviderKind};
+use crate::config::{AppConfig, AppMode, LlmProviderKind, SafetyConfig};
 use crate::llm::secrets::SecretStore;
 use crate::llm::{
     build_system_prompt, create_provider, ChatCompletionRequest, ChatMessage, ContentPart,
@@ -107,10 +107,14 @@ impl ChatOrchestrator {
     }
 
     /// Cancels any currently streaming LLM request or Computer-Use agent turn (barge-in / kill-switch).
-    pub fn abort_active(&self) {
+    /// Returns `true` if an active turn was cancelled.
+    pub fn abort_active(&self) -> bool {
         self.request_seq.fetch_add(1, Ordering::SeqCst);
         if let Some(token) = crate::lock_unpoisoned(&self.active_cancel).take() {
             token.cancel();
+            true
+        } else {
+            false
         }
     }
 
@@ -211,8 +215,8 @@ impl ChatOrchestrator {
         messages.push(ChatMessage::system(system_prompt));
         messages.extend(context_messages);
 
-        let tools = tools_for_mode(config.mode, &config.safety, config.brain.supports_vision);
-        let max_steps = if tools.is_empty() {
+        let initial_tools = tools_for_mode(config.mode, &config.safety, config.brain.supports_vision);
+        let max_steps = if initial_tools.is_empty() {
             1
         } else {
             config.safety.max_agent_steps.clamp(1, 50)
@@ -240,13 +244,41 @@ impl ChatOrchestrator {
                     break;
                 }
 
+                // Always read the latest mode & safety config so mid-turn policy changes
+                // take effect immediately instead of relying on the turn-start snapshot.
+                let (live_mode, live_safety, live_supports_vision) =
+                    snapshot_live_policy(&app, &config);
+                let step_tools = tools_for_mode(live_mode, &live_safety, live_supports_vision);
+                let live_max_steps = if step_tools.is_empty() {
+                    1
+                } else {
+                    live_safety.max_agent_steps.clamp(1, 50)
+                };
+
+                if step > 1 && step > live_max_steps {
+                    let cap_note = format!(
+                        "\n(Paused after reaching the {}-step safety limit for this turn.)",
+                        live_max_steps
+                    );
+                    full_clean_text.push_str(&cap_note);
+                    let _ = app.emit(
+                        "peekchan://chat-delta",
+                        ChatDeltaPayload {
+                            request_id: req_id_clone.clone(),
+                            delta: cap_note,
+                            full_text: full_clean_text.clone(),
+                        },
+                    );
+                    break;
+                }
+
                 if step > 1 {
                     if let Some(thinking_mood) = pick_fallback_mood(&valid_moods, &["thinking"]) {
                         let _ = app.emit("peekchan://mood", thinking_mood);
                     }
                     let _ = app.emit(
                         "peekchan://status",
-                        Some(format!("Thinking (step {}/{})...", step, max_steps)),
+                        Some(format!("Thinking (step {}/{})...", step, live_max_steps)),
                     );
                 }
 
@@ -256,7 +288,7 @@ impl ChatOrchestrator {
                     temperature: config.brain.temperature,
                     max_tokens: config.brain.max_tokens,
                     reasoning_effort: config.brain.reasoning_effort.clone(),
-                    tools: tools.clone(),
+                    tools: step_tools,
                 };
 
                 let (tx, mut rx) = mpsc::channel::<LlmStreamEvent>(64);
@@ -466,10 +498,10 @@ impl ChatOrchestrator {
                     break;
                 }
 
-                if step == max_steps {
+                if step >= live_max_steps {
                     let cap_note = format!(
                         "\n(Paused after reaching the {}-step safety limit for this turn.)",
-                        max_steps
+                        live_max_steps
                     );
                     full_clean_text.push_str(&cap_note);
                     let _ = app.emit(
@@ -489,17 +521,23 @@ impl ChatOrchestrator {
                     tool_calls.clone(),
                 ));
 
-                // Execute each tool call safely through the ComputerUseManager gate
+                // Execute each tool call safely through the ComputerUseManager gate using live config
                 let mut deferred_openai_images: Vec<(String, String, String)> = Vec::new();
                 for tc in &tool_calls {
+                    if cancel.is_cancelled() {
+                        aborted_by_user = true;
+                        break;
+                    }
+                    let (tc_mode, tc_safety, tc_supports_vision) =
+                        snapshot_live_policy(&app, &config);
                     let out = computer_use
                         .execute_tool_call(
                             &app,
                             &req_id_clone,
                             step,
-                            config.mode,
-                            &config.safety,
-                            config.brain.supports_vision,
+                            tc_mode,
+                            &tc_safety,
+                            tc_supports_vision,
                             &valid_moods,
                             &tc.name,
                             &tc.arguments,
@@ -668,6 +706,19 @@ impl ChatOrchestrator {
         });
 
         Ok(request_id)
+    }
+}
+
+fn snapshot_live_policy(app: &AppHandle, fallback: &AppConfig) -> (AppMode, SafetyConfig, bool) {
+    if let Some(state) = app.try_state::<crate::AppState>() {
+        let live = crate::lock_unpoisoned(&state.config);
+        (live.mode, live.safety.clone(), live.brain.supports_vision)
+    } else {
+        (
+            fallback.mode,
+            fallback.safety.clone(),
+            fallback.brain.supports_vision,
+        )
     }
 }
 
