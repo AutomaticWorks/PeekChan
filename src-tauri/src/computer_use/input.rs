@@ -588,7 +588,7 @@ pub fn validate_open_target(target: &str) -> Result<ValidatedOpenTarget<'_>, Str
     if !has_drive_prefix {
         let first_sep = trimmed.find(['/', '\\']);
         if let Some(colon_idx) = trimmed.find(':') {
-            if first_sep.map_or(true, |sep| colon_idx < sep) {
+            if first_sep.is_none_or(|sep| colon_idx < sep) {
                 let before = &trimmed[..colon_idx];
                 let after = &trimmed[colon_idx + 1..];
                 if is_rfc3986_scheme(before) {
