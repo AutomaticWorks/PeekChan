@@ -51,7 +51,7 @@
 
 ### Common Tools (All Platforms)
 - **Rust** (stable toolchain via [rustup](https://rustup.rs/), edition 2021)
-- **Node.js** 20+ and **npm**
+- **Node.js** 20+ and **pnpm**
 - **CMake** & a C/C++ compiler (required for compiling native `sherpa-onnx` bindings)
 
 ### Windows
@@ -108,13 +108,13 @@ git clone https://github.com/Khangle272/PeekChan.git
 cd PeekChan
 
 # 2. Install frontend dependencies
-npm install
+pnpm install
 
 # 3. Launch PeekChan in development mode (Vite + Tauri Rust backend)
-npm run tauri dev
+pnpm tauri dev
 
 # 4. Build production bundle / installer
-npm run tauri build
+pnpm tauri build
 ```
 
 ### Running Tests & Checks
@@ -127,7 +127,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 # Frontend TypeScript check & production Vite build
-npm run build
+pnpm build
 ```
 
 ---

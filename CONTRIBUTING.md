@@ -6,16 +6,16 @@ Thank you for your interest in contributing to **PeekChan**! Whether you are fix
 
 ## Development Setup
 
-1. Install the platform prerequisites listed in [README.md](README.md#build-prerequisites) (Rust stable toolchain, Node.js 20+, CMake, C/C++ compiler, and Linux system libraries if on Linux).
+1. Install the platform prerequisites listed in [README.md](README.md#build-prerequisites) (Rust stable toolchain, Node.js 20+, pnpm, CMake, C/C++ compiler, and Linux system libraries if on Linux).
 2. Fork and clone the repository:
    ```bash
    git clone https://github.com/Khangle272/PeekChan.git
    cd PeekChan
-   npm install
+   pnpm install
    ```
 3. Run the app in development mode:
    ```bash
-   npm run tauri dev
+   pnpm tauri dev
    ```
 
 ---
@@ -26,7 +26,7 @@ Please make sure all checks pass locally before submitting a PR:
 
 ```bash
 # 1. Frontend TypeScript strict check & production Vite build
-npm run build
+pnpm build
 
 # 2. Rust formatting check
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
