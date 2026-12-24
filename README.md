@@ -270,7 +270,6 @@ PeekChan/
 
 - Contributions are warmly welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, coding guidelines, and how to create community `.peekpack` character packs.
 - Found a security issue (especially around Computer-Use safety or credential handling)? Please follow [SECURITY.md](SECURITY.md) to report it responsibly.
-- All participants are expected to uphold our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ---
 
