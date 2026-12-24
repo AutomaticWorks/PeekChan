@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   CheckCircle2,
   Eye,
@@ -24,7 +25,13 @@ import type {
 } from "../../shared/types";
 
 export function SafetySettings() {
-  const { config, patchConfig, pushToast } = useDashboardStore();
+  const { config, patchConfig, pushToast } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      patchConfig: s.patchConfig,
+      pushToast: s.pushToast,
+    })),
+  );
   const [permissions, setPermissions] = useState<OsPermissionStatus | null>(null);
   const [shortcutStatus, setShortcutStatus] =
     useState<ShortcutRegistrationStatus | null>(null);

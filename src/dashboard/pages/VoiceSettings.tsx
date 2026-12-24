@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
+import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -70,8 +71,21 @@ function basename(path: string | null): string {
 }
 
 export function VoiceSettings() {
-  const { config, patchConfig, pushToast, ttsDownloads: downloads } =
-    useDashboardStore();
+  const {
+    config,
+    patchConfig,
+    patchConfigDebounced,
+    pushToast,
+    ttsDownloads: downloads,
+  } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      patchConfig: s.patchConfig,
+      patchConfigDebounced: s.patchConfigDebounced,
+      pushToast: s.pushToast,
+      ttsDownloads: s.ttsDownloads,
+    })),
+  );
 
   const [voiceTab, setVoiceTab] = useState<"tts" | "stt">("tts");
   const [showDspControls, setShowDspControls] = useState(false);
@@ -628,15 +642,16 @@ export function VoiceSettings() {
                     max={4}
                     step={0.5}
                     value={config.voice.anime_pitch_semitones}
-                    onChange={(e) =>
-                      void patchConfig((c) => ({
+                    onChange={(e) => {
+                      const st = Number(e.target.value);
+                      patchConfigDebounced((c) => ({
                         ...c,
                         voice: {
                           ...c.voice,
-                          anime_pitch_semitones: Number(e.target.value),
+                          anime_pitch_semitones: st,
                         },
-                      }))
-                    }
+                      }));
+                    }}
                     className="mt-2 w-full accent-sky-500"
                   />
                 </div>
@@ -654,12 +669,13 @@ export function VoiceSettings() {
                     max={1.5}
                     step={0.05}
                     value={config.voice.speed}
-                    onChange={(e) =>
-                      void patchConfig((c) => ({
+                    onChange={(e) => {
+                      const spd = Number(e.target.value);
+                      patchConfigDebounced((c) => ({
                         ...c,
-                        voice: { ...c.voice, speed: Number(e.target.value) },
-                      }))
-                    }
+                        voice: { ...c.voice, speed: spd },
+                      }));
+                    }}
                     className="mt-2 w-full accent-sky-500"
                   />
                 </div>

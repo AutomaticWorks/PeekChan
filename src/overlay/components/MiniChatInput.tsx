@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Mic, Send, Square, X } from "lucide-react";
+import { tauriClient } from "../../shared/tauriClient";
 
 interface MiniChatInputProps {
   placeholder?: string;
   listening: boolean;
   vadActive?: boolean;
-  micLevel?: number;
   pttShortcut?: string;
   streaming?: boolean;
   showMicButton?: boolean;
@@ -17,11 +17,10 @@ interface MiniChatInputProps {
   onClose: () => void;
 }
 
-export function MiniChatInput({
+export const MiniChatInput = memo(function MiniChatInput({
   placeholder = "Ask PeekChan anything...",
   listening,
   vadActive = false,
-  micLevel = 0,
   pttShortcut = "Alt+V",
   streaming = false,
   showMicButton = true,
@@ -33,10 +32,48 @@ export function MiniChatInput({
 }: MiniChatInputProps) {
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const micBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  // Update mic glow directly on DOM ref while listening so 20 Hz mic-level events
+  // never re-render MiniChatInput or OverlayApp.
+  useEffect(() => {
+    if (!listening || !showMicButton) {
+      if (micBtnRef.current) {
+        micBtnRef.current.style.boxShadow = "";
+      }
+      return;
+    }
+
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void tauriClient
+      .onMicLevel((level) => {
+        const el = micBtnRef.current;
+        if (!el) return;
+        el.style.boxShadow = `0 0 ${Math.round(6 + level * 14)}px rgba(244, 63, 94, ${
+          0.45 + level * 0.45
+        })`;
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+      if (micBtnRef.current) {
+        micBtnRef.current.style.boxShadow = "";
+      }
+    };
+  }, [listening, showMicButton]);
 
   const handleSend = () => {
     const trimmed = value.trim();
@@ -59,6 +96,7 @@ export function MiniChatInput({
     >
       {showMicButton && (
         <button
+          ref={micBtnRef}
           type="button"
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -72,15 +110,6 @@ export function MiniChatInput({
             listening
               ? "Release or click to transcribe"
               : `Hold/click to talk (or press ${pttShortcut})`
-          }
-          style={
-            listening
-              ? {
-                  boxShadow: `0 0 ${Math.round(6 + micLevel * 14)}px rgba(244, 63, 94, ${
-                    0.45 + micLevel * 0.45
-                  })`,
-                }
-              : undefined
           }
           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition ${
             listening
@@ -135,4 +164,4 @@ export function MiniChatInput({
       </button>
     </motion.form>
   );
-}
+});

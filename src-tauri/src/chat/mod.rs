@@ -27,6 +27,9 @@ use crate::llm::{
 use crate::tts::TtsManager;
 
 const CONTEXT_HISTORY_LIMIT: usize = 24;
+/// Maximum number of full base64 desktop screenshots retained simultaneously in ReAct
+/// LLM context so multi-step computer-use turns stay fast and bounded in payload size.
+const MAX_REACT_SCREENSHOTS_IN_CONTEXT: usize = 2;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatStartPayload {
@@ -273,6 +276,7 @@ impl ChatOrchestrator {
                 }
 
                 if step > 1 {
+                    prune_old_screenshots(&mut messages, MAX_REACT_SCREENSHOTS_IN_CONTEXT);
                     if let Some(thinking_mood) = pick_fallback_mood(&valid_moods, &["thinking"]) {
                         let _ = app.emit("peekchan://mood", thinking_mood);
                     }
@@ -732,4 +736,98 @@ fn pick_fallback_mood(valid_moods: &[String], preferred: &[&str]) -> Option<Stri
         }
     }
     None
+}
+
+/// Retains only the most recent `max_images_to_keep` base64 screenshots in `messages`,
+/// replacing older image payloads with a compact text placeholder so multi-step ReAct loops
+/// do not re-upload megabytes of stale screenshots on every turn.
+pub(crate) fn prune_old_screenshots(messages: &mut [ChatMessage], max_images_to_keep: usize) {
+    let mut kept = 0usize;
+    for msg in messages.iter_mut().rev() {
+        if let MessageContent::Parts(parts) = &mut msg.content {
+            for part in parts.iter_mut().rev() {
+                if matches!(part, ContentPart::ImageBase64 { .. }) {
+                    if kept < max_images_to_keep {
+                        kept += 1;
+                    } else {
+                        *part = ContentPart::Text {
+                            text: "[Earlier desktop screenshot omitted to keep context fast]"
+                                .to_string(),
+                        };
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prunes_older_react_screenshots_while_keeping_latest_two() {
+        let mut messages = vec![
+            ChatMessage::system("sys"),
+            ChatMessage::user("Open calculator"),
+            // Step 1 screenshot (OpenAI-compat style user parts)
+            ChatMessage::user_parts(vec![
+                ContentPart::Text {
+                    text: "Screenshot 1".into(),
+                },
+                ContentPart::ImageBase64 {
+                    media_type: "image/jpeg".into(),
+                    data: "IMG_1".into(),
+                },
+            ]),
+            // Step 2 screenshot (Anthropic style tool result parts)
+            ChatMessage::tool_result(
+                "call_2",
+                "observe_desktop",
+                MessageContent::Parts(vec![
+                    ContentPart::Text {
+                        text: "Screenshot 2".into(),
+                    },
+                    ContentPart::ImageBase64 {
+                        media_type: "image/jpeg".into(),
+                        data: "IMG_2".into(),
+                    },
+                ]),
+            ),
+            // Step 3 screenshot
+            ChatMessage::user_parts(vec![
+                ContentPart::Text {
+                    text: "Screenshot 3".into(),
+                },
+                ContentPart::ImageBase64 {
+                    media_type: "image/jpeg".into(),
+                    data: "IMG_3".into(),
+                },
+            ]),
+        ];
+
+        prune_old_screenshots(&mut messages, 2);
+
+        let remaining_images: Vec<String> = messages
+            .iter()
+            .filter_map(|m| match &m.content {
+                MessageContent::Parts(parts) => Some(parts),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|p| match p {
+                ContentPart::ImageBase64 { data, .. } => Some(data.clone()),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(remaining_images, vec!["IMG_2".to_string(), "IMG_3".to_string()]);
+        // Step 1 image was replaced with a compact text marker while keeping its original text
+        if let MessageContent::Parts(parts) = &messages[2].content {
+            assert_eq!(parts.len(), 2);
+            assert!(matches!(&parts[1], ContentPart::Text { text } if text.contains("omitted")));
+        } else {
+            panic!("Expected Parts content");
+        }
+    }
 }

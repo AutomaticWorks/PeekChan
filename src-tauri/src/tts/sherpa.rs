@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -251,6 +252,14 @@ pub fn resolve_kokoro_speaker(text: &str, opts: &TtsOptions) -> (i32, String, &'
     (sid, voice_name.to_string(), lang)
 }
 
+struct CachedReferenceWav {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    file_len: u64,
+    samples: Vec<f32>,
+    sample_rate: u32,
+}
+
 /// Local CPU `sherpa-onnx` TTS engine supporting Kokoro, Pocket TTS (zero-shot cloning),
 /// Supertonic 3, Kitten TTS, Matcha, VITS/Piper, and ZipVoice.
 pub struct SherpaTtsEngine {
@@ -260,6 +269,7 @@ pub struct SherpaTtsEngine {
     pub num_speakers: i32,
     pub sample_rate: u32,
     inner: Arc<Mutex<OfflineTts>>,
+    ref_wav_cache: Mutex<Option<CachedReferenceWav>>,
 }
 
 impl SherpaTtsEngine {
@@ -297,6 +307,7 @@ impl SherpaTtsEngine {
             num_speakers,
             sample_rate,
             inner: Arc::new(Mutex::new(tts)),
+            ref_wav_cache: Mutex::new(None),
         })
     }
 
@@ -342,10 +353,10 @@ impl SherpaTtsEngine {
             ..Default::default()
         };
 
-        // Zero-shot voice cloning for Pocket TTS & ZipVoice
+        // Zero-shot voice cloning for Pocket TTS & ZipVoice (caches decoded reference WAV across sentences)
         if matches!(self.family, TtsModelFamily::Pocket | TtsModelFamily::Zipvoice) {
             let ref_wav_path = resolve_reference_wav(&self.model_dir, opts.custom_clone_wav_path.as_deref())?;
-            let (ref_samples, ref_sr) = load_reference_wav_mono(&ref_wav_path)?;
+            let (ref_samples, ref_sr) = self.load_cached_reference_wav(&ref_wav_path)?;
             gen_cfg.reference_audio = Some(ref_samples);
             gen_cfg.reference_sample_rate = ref_sr as i32;
             let mut extra = HashMap::new();
@@ -398,6 +409,32 @@ impl SherpaTtsEngine {
         }
 
         Ok((AudioBuffer { samples, sample_rate }, voice_label, detected_lang))
+    }
+
+    fn load_cached_reference_wav(&self, path: &Path) -> Result<(Vec<f32>, u32), TtsError> {
+        let meta = fs::metadata(path).ok();
+        let modified = meta.as_ref().and_then(|m| m.modified().ok());
+        let file_len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+
+        {
+            let guard = crate::lock_unpoisoned(&self.ref_wav_cache);
+            if let Some(ref cached) = *guard {
+                if cached.path == path && cached.modified == modified && cached.file_len == file_len
+                {
+                    return Ok((cached.samples.clone(), cached.sample_rate));
+                }
+            }
+        }
+
+        let (samples, sample_rate) = load_reference_wav_mono(path)?;
+        *crate::lock_unpoisoned(&self.ref_wav_cache) = Some(CachedReferenceWav {
+            path: path.to_path_buf(),
+            modified,
+            file_len,
+            samples: samples.clone(),
+            sample_rate,
+        });
+        Ok((samples, sample_rate))
     }
 }
 

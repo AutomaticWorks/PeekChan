@@ -10,7 +10,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { tauriClient } from "../shared/tauriClient";
+import { tauriClient, toAssetUrl } from "../shared/tauriClient";
 import type {
   ActionConfirmationPayload,
   AppConfig,
@@ -30,7 +30,6 @@ export function OverlayApp() {
   const [activePack, setActivePack] = useState<CharacterPack | null>(null);
   const [allPacks, setAllPacks] = useState<CharacterPack[]>([]);
   const [currentMoodId, setCurrentMoodId] = useState<string>("idle");
-  const [audioLevel, setAudioLevel] = useState<number>(0);
 
   const [edge, setEdge] = useState<OverlayEdgeInfo>({
     horizontal_side: "left",
@@ -45,7 +44,6 @@ export function OverlayApp() {
   const [pillOpen, setPillOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [sttState, setSttState] = useState<string>("idle");
-  const [micLevel, setMicLevel] = useState<number>(0);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [switchSubmenuOpen, setSwitchSubmenuOpen] = useState(false);
 
@@ -69,6 +67,8 @@ export function OverlayApp() {
   const clickBadgeTimerRef = useRef<number | null>(null);
   const moveSaveTimerRef = useRef<number | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
+  const pendingBubbleTextRef = useRef<string | null>(null);
+  const bubbleRafRef = useRef<number | null>(null);
   const configRef = useRef<AppConfig | null>(null);
   const activePackRef = useRef<CharacterPack | null>(null);
   const sttStateRef = useRef<string>("idle");
@@ -81,6 +81,26 @@ export function OverlayApp() {
 
   useEffect(() => {
     activePackRef.current = activePack;
+    if (!activePack) return;
+    // Preload all mood sprites (and talking frames) so expression transitions are instant
+    const preloaded: HTMLImageElement[] = [];
+    for (const mood of activePack.moods) {
+      if (mood.file_path) {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = toAssetUrl(mood.file_path);
+        preloaded.push(img);
+      }
+      if (mood.talking_file_path) {
+        const img = new Image();
+        img.decoding = "async";
+        img.src = toAssetUrl(mood.talking_file_path);
+        preloaded.push(img);
+      }
+    }
+    return () => {
+      preloaded.length = 0;
+    };
   }, [activePack]);
 
   // Close menus cleanly with Escape key
@@ -190,17 +210,11 @@ export function OverlayApp() {
       }),
       tauriClient.onOverlayEdge((e) => setEdge(e)),
       tauriClient.onMoodChanged((moodId) => setCurrentMoodId(moodId)),
-      tauriClient.onAudioLevel((lvl) => setAudioLevel(lvl)),
-      tauriClient.onMicLevel((lvl) => setMicLevel(lvl)),
       tauriClient.onSttState((st) => {
         setSttState(st.state);
-        if (st.state === "idle") {
-          setMicLevel(0);
-        }
       }),
       tauriClient.onSttError((err) => {
         setSttState("idle");
-        setMicLevel(0);
         setStatusPill(null);
         setBubbleIsError(true);
         setErrorSettingsTab("voice");
@@ -210,12 +224,16 @@ export function OverlayApp() {
       tauriClient.onTtsSpeaking((isSpeaking) => setSpeaking(isSpeaking)),
       tauriClient.onTtsError((err) => {
         setSpeaking(false);
-        setAudioLevel(0);
         showOverlayNotice(`Voice unavailable: ${err}`, "voice");
       }),
       tauriClient.onStatusChanged((status) => setStatusPill(status)),
       tauriClient.onChatStart((payload) => {
         activeRequestIdRef.current = payload.request_id;
+        pendingBubbleTextRef.current = null;
+        if (bubbleRafRef.current !== null) {
+          window.cancelAnimationFrame(bubbleRafRef.current);
+          bubbleRafRef.current = null;
+        }
         clearBubbleFade();
         setBubbleText("");
         setBubbleIsError(false);
@@ -237,8 +255,18 @@ export function OverlayApp() {
         ) {
           return;
         }
-        setBubbleIsError(false);
-        setBubbleText(payload.full_text);
+        // Coalesce high-frequency SSE token deltas to display refresh rate (60 Hz)
+        pendingBubbleTextRef.current = payload.full_text;
+        if (bubbleRafRef.current === null) {
+          bubbleRafRef.current = window.requestAnimationFrame(() => {
+            bubbleRafRef.current = null;
+            if (pendingBubbleTextRef.current !== null) {
+              setBubbleIsError(false);
+              setBubbleText(pendingBubbleTextRef.current);
+              pendingBubbleTextRef.current = null;
+            }
+          });
+        }
       }),
       tauriClient.onChatDone((payload) => {
         if (
@@ -246,6 +274,11 @@ export function OverlayApp() {
           payload.request_id !== activeRequestIdRef.current
         ) {
           return;
+        }
+        pendingBubbleTextRef.current = null;
+        if (bubbleRafRef.current !== null) {
+          window.cancelAnimationFrame(bubbleRafRef.current);
+          bubbleRafRef.current = null;
         }
         setStreaming(false);
         setStatusPill(null);
@@ -259,6 +292,11 @@ export function OverlayApp() {
         ) {
           return;
         }
+        pendingBubbleTextRef.current = null;
+        if (bubbleRafRef.current !== null) {
+          window.cancelAnimationFrame(bubbleRafRef.current);
+          bubbleRafRef.current = null;
+        }
         setStreaming(false);
         setStatusPill(null);
       }),
@@ -268,6 +306,11 @@ export function OverlayApp() {
           payload.request_id !== activeRequestIdRef.current
         ) {
           return;
+        }
+        pendingBubbleTextRef.current = null;
+        if (bubbleRafRef.current !== null) {
+          window.cancelAnimationFrame(bubbleRafRef.current);
+          bubbleRafRef.current = null;
         }
         setStreaming(false);
         setStatusPill(null);
@@ -279,11 +322,14 @@ export function OverlayApp() {
         scheduleBubbleFade(Math.max(12, configRef.current?.overlay.bubble_auto_fade_secs ?? 8));
       }),
       tauriClient.onEmergencyStop((msg) => {
+        pendingBubbleTextRef.current = null;
+        if (bubbleRafRef.current !== null) {
+          window.cancelAnimationFrame(bubbleRafRef.current);
+          bubbleRafRef.current = null;
+        }
         setSttState("idle");
-        setMicLevel(0);
         setStreaming(false);
         setSpeaking(false);
-        setAudioLevel(0);
         setStatusPill(null);
         setPendingConfirmation(null);
         setBubbleIsError(false);
@@ -321,6 +367,9 @@ export function OverlayApp() {
 
     return () => {
       unlisteners.forEach((fn) => fn());
+      if (bubbleRafRef.current !== null) {
+        window.cancelAnimationFrame(bubbleRafRef.current);
+      }
       if (moveSaveTimerRef.current !== null) {
         window.clearTimeout(moveSaveTimerRef.current);
       }
@@ -502,7 +551,6 @@ export function OverlayApp() {
     setContextMenuOpen(false);
     await tauriClient.cancelVoiceInput().catch(() => {});
     setSttState("idle");
-    setMicLevel(0);
     await tauriClient.abortChat().catch(() => {});
     setStreaming(false);
     setStatusPill(null);
@@ -532,6 +580,22 @@ export function OverlayApp() {
           : sttState === "vad_speech"
             ? "Listening (Hands-Free)..."
             : null);
+
+  const handleAvatarSingleClick = useCallback(() => {
+    setContextMenuOpen(false);
+    setPillOpen((v) => !v);
+  }, []);
+
+  const handleAvatarDoubleClick = useCallback(() => {
+    setPillOpen(false);
+    setContextMenuOpen((v) => !v);
+  }, []);
+
+  const handleAvatarContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setPillOpen(false);
+    setContextMenuOpen(true);
+  }, []);
 
   const alignItems = edge.horizontal_side === "left" ? "items-end" : "items-start";
   const isBelow = edge.vertical_side === "below";
@@ -582,7 +646,6 @@ export function OverlayApp() {
           <MiniChatInput
             listening={listening}
             vadActive={vadActive}
-            micLevel={micLevel}
             pttShortcut={config?.voice.ptt_shortcut ?? "Alt+V"}
             streaming={streaming}
             showMicButton={!pillOpen}
@@ -686,20 +749,10 @@ export function OverlayApp() {
           size={config?.overlay.avatar_size ?? 200}
           opacity={config?.overlay.opacity ?? 1}
           flipHorizontal={config?.overlay.flip_horizontal ?? false}
-          audioLevel={audioLevel}
-          onSingleClick={() => {
-            setContextMenuOpen(false);
-            setPillOpen((v) => !v);
-          }}
-          onDoubleClick={() => {
-            setPillOpen(false);
-            setContextMenuOpen((v) => !v);
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setPillOpen(false);
-            setContextMenuOpen(true);
-          }}
+          speaking={speaking}
+          onSingleClick={handleAvatarSingleClick}
+          onDoubleClick={handleAvatarDoubleClick}
+          onContextMenu={handleAvatarContextMenu}
         />
 
         {/* Context Menu (Double-Click or Right-Click on Avatar) */}

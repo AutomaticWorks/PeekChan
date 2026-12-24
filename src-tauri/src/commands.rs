@@ -265,23 +265,33 @@ pub fn emit_preview_mood(app: AppHandle, mood_id: String) -> Result<(), String> 
 // ── Character Pack CRUD & .peekpack Commands ─────────────────────────────────
 
 #[tauri::command]
-pub fn list_character_packs(state: State<'_, AppState>) -> Result<Vec<CharacterPack>, String> {
-    state.characters.list_packs().map_err(|e| e.to_string())
+pub async fn list_character_packs(app: AppHandle) -> Result<Vec<CharacterPack>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.characters.list_packs().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("List character packs worker failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn get_active_character_pack(state: State<'_, AppState>) -> Result<CharacterPack, String> {
-    let active_id = lock_unpoisoned(&state.config).active_character_id.clone();
-    match state.characters.get_pack(&active_id) {
-        Ok(pack) => Ok(pack),
-        Err(_) => {
-            let packs = state.characters.list_packs().map_err(|e| e.to_string())?;
-            packs
-                .into_iter()
-                .next()
-                .ok_or_else(|| "No character packs available".to_string())
+pub async fn get_active_character_pack(app: AppHandle) -> Result<CharacterPack, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let active_id = lock_unpoisoned(&state.config).active_character_id.clone();
+        match state.characters.get_pack(&active_id) {
+            Ok(pack) => Ok(pack),
+            Err(_) => {
+                let packs = state.characters.list_packs().map_err(|e| e.to_string())?;
+                packs
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "No character packs available".to_string())
+            }
         }
-    }
+    })
+    .await
+    .map_err(|e| format!("Load active character pack worker failed: {}", e))?
 }
 
 #[tauri::command]
@@ -310,9 +320,8 @@ pub fn set_active_character_pack(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub fn create_character_pack(
+pub async fn create_character_pack(
     app: AppHandle,
-    state: State<'_, AppState>,
     name: String,
     author: Option<String>,
     initial_mood_id: String,
@@ -320,18 +329,25 @@ pub fn create_character_pack(
     image_base64: String,
     description: Option<String>,
 ) -> Result<CharacterPack, String> {
-    let bytes = CharacterManager::decode_base64_payload(&image_base64).map_err(|e| e.to_string())?;
-    let pack = state
-        .characters
-        .create_pack(
-            &name,
-            author.as_deref(),
-            &initial_mood_id,
-            &filename,
-            &bytes,
-            description.as_deref(),
-        )
-        .map_err(|e| e.to_string())?;
+    let app_clone = app.clone();
+    let pack = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let bytes =
+            CharacterManager::decode_base64_payload(&image_base64).map_err(|e| e.to_string())?;
+        state
+            .characters
+            .create_pack(
+                &name,
+                author.as_deref(),
+                &initial_mood_id,
+                &filename,
+                &bytes,
+                description.as_deref(),
+            )
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Create character pack worker failed: {}", e))??;
 
     let _ = app.emit("peekchan://character-list-changed", ());
     Ok(pack)
@@ -389,39 +405,52 @@ pub fn delete_character_pack(
 }
 
 #[tauri::command]
-pub fn add_mood_image_base64(
+pub async fn add_mood_image_base64(
     app: AppHandle,
-    state: State<'_, AppState>,
     pack_id: String,
     mood_id: String,
     filename: String,
     image_base64: String,
     description: String,
 ) -> Result<CharacterPack, String> {
-    let bytes = CharacterManager::decode_base64_payload(&image_base64).map_err(|e| e.to_string())?;
-    let pack = state
-        .characters
-        .add_mood_from_bytes(&pack_id, &mood_id, &filename, &bytes, &description)
-        .map_err(|e| e.to_string())?;
+    let app_clone = app.clone();
+    let pack = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let bytes =
+            CharacterManager::decode_base64_payload(&image_base64).map_err(|e| e.to_string())?;
+        state
+            .characters
+            .add_mood_from_bytes(&pack_id, &mood_id, &filename, &bytes, &description)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Add mood image worker failed: {}", e))??;
 
+    let state = app.state::<AppState>();
     notify_if_active_character(&app, &state, &pack);
     Ok(pack)
 }
 
 #[tauri::command]
-pub fn add_mood_image_from_path(
+pub async fn add_mood_image_from_path(
     app: AppHandle,
-    state: State<'_, AppState>,
     pack_id: String,
     mood_id: String,
     source_path: String,
     description: String,
 ) -> Result<CharacterPack, String> {
-    let pack = state
-        .characters
-        .add_mood_from_path(&pack_id, &mood_id, &PathBuf::from(source_path), &description)
-        .map_err(|e| e.to_string())?;
+    let app_clone = app.clone();
+    let pack = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        state
+            .characters
+            .add_mood_from_path(&pack_id, &mood_id, &PathBuf::from(source_path), &description)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Add mood path worker failed: {}", e))??;
 
+    let state = app.state::<AppState>();
     notify_if_active_character(&app, &state, &pack);
     Ok(pack)
 }
@@ -445,25 +474,31 @@ pub fn update_mood_meta(
 }
 
 #[tauri::command]
-pub fn set_mood_talking_image(
+pub async fn set_mood_talking_image(
     app: AppHandle,
-    state: State<'_, AppState>,
     pack_id: String,
     mood_id: String,
     filename: Option<String>,
     image_base64: Option<String>,
 ) -> Result<CharacterPack, String> {
-    let bytes = match image_base64 {
-        Some(ref b64) => Some(
-            CharacterManager::decode_base64_payload(b64).map_err(|e| e.to_string())?,
-        ),
-        None => None,
-    };
-    let pack = state
-        .characters
-        .set_mood_talking_file(&pack_id, &mood_id, filename.as_deref(), bytes.as_deref())
-        .map_err(|e| e.to_string())?;
+    let app_clone = app.clone();
+    let pack = tokio::task::spawn_blocking(move || {
+        let state = app_clone.state::<AppState>();
+        let bytes = match image_base64 {
+            Some(ref b64) => Some(
+                CharacterManager::decode_base64_payload(b64).map_err(|e| e.to_string())?,
+            ),
+            None => None,
+        };
+        state
+            .characters
+            .set_mood_talking_file(&pack_id, &mood_id, filename.as_deref(), bytes.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("Set mood talking image worker failed: {}", e))??;
 
+    let state = app.state::<AppState>();
     notify_if_active_character(&app, &state, &pack);
     Ok(pack)
 }
@@ -664,24 +699,36 @@ pub fn clear_chat_history(app: AppHandle, state: State<'_, AppState>) -> Result<
 }
 
 #[tauri::command]
-pub fn export_chat_history(
-    state: State<'_, AppState>,
-    dest_path: String,
-) -> Result<(), String> {
-    state.chat.export_history(&PathBuf::from(dest_path))
+pub async fn export_chat_history(app: AppHandle, dest_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.chat.export_history(&PathBuf::from(dest_path))
+    })
+    .await
+    .map_err(|e| format!("Export chat history worker failed: {}", e))?
 }
 
 // ── Voice (TTS), Model Manager, VOICEVOX & Voice Cloning Commands ────────────
 
 #[tauri::command]
-pub fn get_tts_status(state: State<'_, AppState>) -> TtsStatusInfo {
-    let voice_cfg = lock_unpoisoned(&state.config).voice.clone();
-    state.tts.get_status(&voice_cfg)
+pub async fn get_tts_status(app: AppHandle) -> Result<TtsStatusInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let voice_cfg = lock_unpoisoned(&state.config).voice.clone();
+        state.tts.get_status(&voice_cfg)
+    })
+    .await
+    .map_err(|e| format!("Get TTS status worker failed: {}", e))
 }
 
 #[tauri::command]
-pub fn list_tts_models(state: State<'_, AppState>) -> Vec<TtsModelCatalogEntry> {
-    state.tts.list_models()
+pub async fn list_tts_models(app: AppHandle) -> Result<Vec<TtsModelCatalogEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.tts.list_models()
+    })
+    .await
+    .map_err(|e| format!("List TTS models worker failed: {}", e))
 }
 
 #[tauri::command]
@@ -830,14 +877,24 @@ pub fn stop_tts_playback(app: AppHandle, state: State<'_, AppState>) {
 // ── Voice Input (STT), Silero VAD, Microphone & Global Shortcut Commands ─────
 
 #[tauri::command]
-pub fn get_stt_status(state: State<'_, AppState>) -> SttStatusInfo {
-    let voice_cfg = lock_unpoisoned(&state.config).voice.clone();
-    state.stt.get_status(&voice_cfg)
+pub async fn get_stt_status(app: AppHandle) -> Result<SttStatusInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let voice_cfg = lock_unpoisoned(&state.config).voice.clone();
+        state.stt.get_status(&voice_cfg)
+    })
+    .await
+    .map_err(|e| format!("Get STT status worker failed: {}", e))
 }
 
 #[tauri::command]
-pub fn list_stt_models(state: State<'_, AppState>) -> Vec<SttModelCatalogEntry> {
-    state.stt.list_models()
+pub async fn list_stt_models(app: AppHandle) -> Result<Vec<SttModelCatalogEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.stt.list_models()
+    })
+    .await
+    .map_err(|e| format!("List STT models worker failed: {}", e))
 }
 
 #[tauri::command]
@@ -1016,11 +1073,13 @@ pub fn clear_action_audit_log(app: AppHandle, state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
-pub fn export_action_audit_log(
-    state: State<'_, AppState>,
-    dest_path: String,
-) -> Result<(), String> {
-    state.computer_use.export_audit_log(&PathBuf::from(dest_path))
+pub async fn export_action_audit_log(app: AppHandle, dest_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.computer_use.export_audit_log(&PathBuf::from(dest_path))
+    })
+    .await
+    .map_err(|e| format!("Export audit log worker failed: {}", e))?
 }
 
 #[tauri::command]

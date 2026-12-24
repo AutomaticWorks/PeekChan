@@ -1,4 +1,5 @@
 import { RotateCcw } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { useDashboardStore } from "../../shared/store";
 import { tauriClient } from "../../shared/tauriClient";
 
@@ -29,7 +30,14 @@ const PRESETS = [
 ];
 
 export function PersonaSettings() {
-  const { config, patchConfig, pushToast } = useDashboardStore();
+  const { config, patchConfig, patchConfigDebounced, pushToast } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      patchConfig: s.patchConfig,
+      patchConfigDebounced: s.patchConfigDebounced,
+      pushToast: s.pushToast,
+    })),
+  );
   if (!config) return null;
   const isDark = config.theme === "dark";
   const cardBg = isDark
@@ -123,16 +131,17 @@ export function PersonaSettings() {
           <textarea
             rows={10}
             value={config.persona.system_prompt}
-            onChange={(e) =>
-              void patchConfig((c) => ({
+            onChange={(e) => {
+              const nextPrompt = e.target.value;
+              patchConfigDebounced((c) => ({
                 ...c,
                 persona: {
                   ...c.persona,
                   preset_id: "custom",
-                  system_prompt: e.target.value,
+                  system_prompt: nextPrompt,
                 },
-              }))
-            }
+              }));
+            }}
             className={`w-full rounded-xl border p-3.5 text-sm leading-relaxed outline-none focus:border-sky-500 ${inputBg}`}
           />
         </label>

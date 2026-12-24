@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
+import { useShallow } from "zustand/react/shallow";
 import {
   Activity,
   Check,
@@ -21,12 +22,21 @@ import type { ActionAuditEntry, ChatHistoryEntry } from "../../shared/types";
 
 type HistorySubTab = "chat" | "audit";
 
+const HISTORY_PAGE_SIZE = 60;
+
 export function HistoryPage() {
-  const { config, pushToast } = useDashboardStore();
+  const { config, pushToast } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      pushToast: s.pushToast,
+    })),
+  );
   const [subTab, setSubTab] = useState<HistorySubTab>("chat");
   const [entries, setEntries] = useState<ChatHistoryEntry[]>([]);
   const [auditEntries, setAuditEntries] = useState<ActionAuditEntry[]>([]);
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [visibleLimit, setVisibleLimit] = useState(HISTORY_PAGE_SIZE);
   const [loading, setLoading] = useState(true);
   const [confirmClear, setConfirmClear] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -64,29 +74,37 @@ export function HistoryPage() {
     };
   }, [loadAll]);
 
+  useEffect(() => {
+    setVisibleLimit(HISTORY_PAGE_SIZE);
+  }, [subTab, deferredQuery]);
+
   const filteredChat = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter(
-      (e) =>
-        e.text.toLowerCase().includes(q) ||
-        (e.mood && e.mood.toLowerCase().includes(q)) ||
-        (e.model && e.model.toLowerCase().includes(q)),
-    );
-  }, [entries, query]);
+    const q = deferredQuery.trim().toLowerCase();
+    const matched = q
+      ? entries.filter(
+          (e) =>
+            e.text.toLowerCase().includes(q) ||
+            (e.mood && e.mood.toLowerCase().includes(q)) ||
+            (e.model && e.model.toLowerCase().includes(q)),
+        )
+      : entries;
+    return [...matched].reverse();
+  }, [entries, deferredQuery]);
 
   const filteredAudit = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return auditEntries;
-    return auditEntries.filter(
-      (a) =>
-        a.tool_name.toLowerCase().includes(q) ||
-        a.summary.toLowerCase().includes(q) ||
-        a.status.toLowerCase().includes(q) ||
-        a.arguments_json.toLowerCase().includes(q) ||
-        a.result_preview.toLowerCase().includes(q),
-    );
-  }, [auditEntries, query]);
+    const q = deferredQuery.trim().toLowerCase();
+    const matched = q
+      ? auditEntries.filter(
+          (a) =>
+            a.tool_name.toLowerCase().includes(q) ||
+            a.summary.toLowerCase().includes(q) ||
+            a.status.toLowerCase().includes(q) ||
+            a.arguments_json.toLowerCase().includes(q) ||
+            a.result_preview.toLowerCase().includes(q),
+        )
+      : auditEntries;
+    return [...matched].reverse();
+  }, [auditEntries, deferredQuery]);
 
   const handleClear = async () => {
     if (subTab === "chat" && entries.length === 0) return;
@@ -296,7 +314,7 @@ export function HistoryPage() {
               isDark ? "divide-slate-800/70" : "divide-slate-200"
             }`}
           >
-            {[...filteredChat].reverse().map((entry) => {
+            {filteredChat.slice(0, visibleLimit).map((entry) => {
               const isUser = entry.role === "user";
               const timeLabel = formatTimestamp(entry.timestamp);
               return (
@@ -354,6 +372,21 @@ export function HistoryPage() {
                 </div>
               );
             })}
+            {filteredChat.length > visibleLimit && (
+              <div className="p-3 text-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((n) => n + HISTORY_PAGE_SIZE)}
+                  className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition ${
+                    isDark
+                      ? "bg-slate-800 text-sky-300 hover:bg-slate-700"
+                      : "bg-slate-100 text-sky-700 hover:bg-slate-200"
+                  }`}
+                >
+                  Show more ({filteredChat.length - visibleLimit} remaining)
+                </button>
+              </div>
+            )}
           </div>
         )
       ) : filteredAudit.length === 0 ? (
@@ -378,7 +411,7 @@ export function HistoryPage() {
             isDark ? "divide-slate-800/70" : "divide-slate-200"
           }`}
         >
-          {[...filteredAudit].reverse().map((item) => {
+          {filteredAudit.slice(0, visibleLimit).map((item) => {
             const statusClass =
               item.status === "executed"
                 ? "bg-emerald-500/15 text-emerald-400"
@@ -438,6 +471,21 @@ export function HistoryPage() {
               </div>
             );
           })}
+          {filteredAudit.length > visibleLimit && (
+            <div className="p-3 text-center">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((n) => n + HISTORY_PAGE_SIZE)}
+                className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition ${
+                  isDark
+                    ? "bg-slate-800 text-indigo-300 hover:bg-slate-700"
+                    : "bg-slate-100 text-indigo-700 hover:bg-slate-200"
+                }`}
+              >
+                Show more ({filteredAudit.length - visibleLimit} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

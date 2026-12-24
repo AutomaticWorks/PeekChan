@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { useShallow } from "zustand/react/shallow";
 import {
   Activity,
   CheckCircle2,
@@ -58,7 +59,14 @@ function formatSpeed(bps: number): string {
 }
 
 export function SttVoiceInputPanel() {
-  const { config, patchConfig, pushToast } = useDashboardStore();
+  const { config, patchConfig, patchConfigDebounced, pushToast } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      patchConfig: s.patchConfig,
+      patchConfigDebounced: s.patchConfigDebounced,
+      pushToast: s.pushToast,
+    })),
+  );
 
   const [sttModels, setSttModels] = useState<SttModelCatalogEntry[]>([]);
   const [mics, setMics] = useState<MicDeviceInfo[]>([]);
@@ -68,7 +76,6 @@ export function SttVoiceInputPanel() {
   const [shortcutStatus, setShortcutStatus] =
     useState<ShortcutRegistrationStatus | null>(null);
   const [sttState, setSttState] = useState<SttStatePayload | null>(null);
-  const [micLevel, setMicLevel] = useState<number>(0);
   const [micTesting, setMicTesting] = useState(false);
   const [recordingTest, setRecordingTest] = useState(false);
   const [lastTranscript, setLastTranscript] =
@@ -145,7 +152,6 @@ export function SttVoiceInputPanel() {
         setRecordingTest(false);
         pushToast(err, "error");
       }),
-      tauriClient.onMicLevel((lvl) => setMicLevel(lvl)),
       tauriClient.onShortcutsUpdated((st) => setShortcutStatus(st)),
     ]).then((fns) => unlisteners.push(...fns));
 
@@ -176,7 +182,6 @@ export function SttVoiceInputPanel() {
       if (micTesting) {
         await tauriClient.stopMicTest();
         setMicTesting(false);
-        setMicLevel(0);
       } else {
         await tauriClient.startMicTest(config.voice.mic_device);
         setMicTesting(true);
@@ -498,12 +503,13 @@ export function SttVoiceInputPanel() {
                   <input
                     type="text"
                     value={config.voice.ptt_shortcut}
-                    onChange={(e) =>
-                      void patchConfig((c) => ({
+                    onChange={(e) => {
+                      const shortcut = e.target.value;
+                      patchConfigDebounced((c) => ({
                         ...c,
-                        voice: { ...c.voice, ptt_shortcut: e.target.value },
-                      }))
-                    }
+                        voice: { ...c.voice, ptt_shortcut: shortcut },
+                      }), 350);
+                    }}
                     placeholder="Alt+V or F8"
                     className={`flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
                   />
@@ -598,25 +604,10 @@ export function SttVoiceInputPanel() {
                 </div>
               </div>
 
-              {/* Live RMS Meter */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Input Level (16 kHz Mono)</span>
-                  <span className="font-mono">{Math.round(micLevel * 100)}%</span>
-                </div>
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className={`h-full rounded-full transition-all duration-75 ${
-                      micLevel > 0.75
-                        ? "bg-rose-400"
-                        : micLevel > 0.25
-                          ? "bg-emerald-400"
-                          : "bg-sky-400"
-                    }`}
-                    style={{ width: `${Math.min(100, Math.round(micLevel * 100))}%` }}
-                  />
-                </div>
-              </div>
+              {/* Live RMS Meter (isolated component so 20 Hz updates never re-render this panel) */}
+              <MicLevelMeter
+                resetKey={`${micTesting}-${recordingTest}-${sttState?.state ?? "idle"}`}
+              />
 
               {lastTranscript && (
                 <div
@@ -697,12 +688,13 @@ export function SttVoiceInputPanel() {
                         max={0.9}
                         step={0.05}
                         value={config.voice.vad_threshold}
-                        onChange={(e) =>
-                          void patchConfig((c) => ({
+                        onChange={(e) => {
+                          const threshold = Number(e.target.value);
+                          patchConfigDebounced((c) => ({
                             ...c,
-                            voice: { ...c.voice, vad_threshold: Number(e.target.value) },
-                          }))
-                        }
+                            voice: { ...c.voice, vad_threshold: threshold },
+                          }));
+                        }}
                         className="mt-2 w-full accent-sky-500"
                       />
                       <p className="mt-0.5 text-[10px] text-slate-500">
@@ -723,15 +715,16 @@ export function SttVoiceInputPanel() {
                         max={2000}
                         step={50}
                         value={config.voice.vad_min_silence_ms}
-                        onChange={(e) =>
-                          void patchConfig((c) => ({
+                        onChange={(e) => {
+                          const ms = Number(e.target.value);
+                          patchConfigDebounced((c) => ({
                             ...c,
                             voice: {
                               ...c.voice,
-                              vad_min_silence_ms: Number(e.target.value),
+                              vad_min_silence_ms: ms,
                             },
-                          }))
-                        }
+                          }));
+                        }}
                         className="mt-2 w-full accent-sky-500"
                       />
                       <p className="mt-0.5 text-[10px] text-slate-500">
@@ -1044,3 +1037,74 @@ export function SttVoiceInputPanel() {
     </div>
   );
 }
+
+/**
+ * Isolated 20 Hz microphone level meter that updates its bar width & percentage
+ * directly via DOM refs so audio ticks never trigger React re-renders of the parent panel.
+ */
+const MicLevelMeter = memo(function MicLevelMeter({
+  resetKey,
+}: {
+  resetKey: string;
+}) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    if (barRef.current) {
+      barRef.current.style.width = "0%";
+      barRef.current.className = "h-full rounded-full transition-all duration-75 bg-sky-400";
+    }
+    if (labelRef.current) {
+      labelRef.current.textContent = "0%";
+    }
+  }, [resetKey]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void tauriClient
+      .onMicLevel((lvl) => {
+        const pct = Math.min(100, Math.round(lvl * 100));
+        if (labelRef.current) {
+          labelRef.current.textContent = `${pct}%`;
+        }
+        if (barRef.current) {
+          barRef.current.style.width = `${pct}%`;
+          const color =
+            lvl > 0.75 ? "bg-rose-400" : lvl > 0.25 ? "bg-emerald-400" : "bg-sky-400";
+          barRef.current.className = `h-full rounded-full transition-all duration-75 ${color}`;
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[11px] text-slate-400">
+        <span>Input Level (16 kHz Mono)</span>
+        <span ref={labelRef} className="font-mono">
+          0%
+        </span>
+      </div>
+      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          ref={barRef}
+          className="h-full rounded-full bg-sky-400 transition-all duration-75"
+          style={{ width: "0%" }}
+        />
+      </div>
+    </div>
+  );
+});

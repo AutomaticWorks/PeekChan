@@ -32,6 +32,23 @@ export default defineConfig({
         dashboard: resolve(__dirname, "index.html"),
         overlay: resolve(__dirname, "overlay.html"),
       },
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("framer-motion") || id.includes("motion-dom") || id.includes("motion-utils")) {
+            return "vendor-motion";
+          }
+          if (id.includes("lucide-react")) {
+            return "vendor-icons";
+          }
+          if (id.includes("@tauri-apps")) {
+            return "vendor-tauri";
+          }
+          if (id.includes("react-dom") || id.includes("react") || id.includes("zustand")) {
+            return "vendor-react";
+          }
+        },
+      },
     },
   },
 });

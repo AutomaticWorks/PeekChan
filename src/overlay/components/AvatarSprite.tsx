@@ -1,28 +1,29 @@
-import { useEffect, useRef } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { memo, useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useMotionValue, useSpring } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { toAssetUrl } from "../../shared/tauriClient";
+import { tauriClient, toAssetUrl } from "../../shared/tauriClient";
 import type { ResolvedMood } from "../../shared/types";
 
 const DRAG_THRESHOLD_PX = 5;
+const TALKING_THRESHOLD = 0.12;
 
 interface AvatarSpriteProps {
   mood: ResolvedMood | null;
   size: number;
   opacity: number;
   flipHorizontal: boolean;
-  audioLevel: number;
+  speaking: boolean;
   onSingleClick: () => void;
   onDoubleClick: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
 }
 
-export function AvatarSprite({
+export const AvatarSprite = memo(function AvatarSprite({
   mood,
   size,
   opacity,
   flipHorizontal,
-  audioLevel,
+  speaking,
   onSingleClick,
   onDoubleClick,
   onContextMenu,
@@ -30,6 +31,57 @@ export function AvatarSprite({
   const pointerDownPos = useRef<{ x: number; y: number } | null>(null);
   const draggingRef = useRef(false);
   const clickTimerRef = useRef<number | null>(null);
+  const [isTalking, setIsTalking] = useState(false);
+
+  // Drive 20 Hz audio-reactive bounce through Framer Motion values + springs
+  // so speaking never triggers React re-renders of the overlay tree.
+  const rawBounceY = useMotionValue(0);
+  const rawBounceScale = useMotionValue(1);
+  const smoothBounceY = useSpring(rawBounceY, {
+    stiffness: 420,
+    damping: 22,
+    mass: 0.6,
+  });
+  const smoothBounceScale = useSpring(rawBounceScale, {
+    stiffness: 420,
+    damping: 22,
+    mass: 0.6,
+  });
+
+  // Keep a single persistent audio-level listener so speaking never incurs
+  // async listen/unlisten churn and the first audio frame animates immediately.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    void tauriClient
+      .onAudioLevel((level) => {
+        const talking = level > TALKING_THRESHOLD;
+        rawBounceY.set(talking ? -Math.min(5, level * 7) : 0);
+        rawBounceScale.set(talking ? 1 + Math.min(0.035, level * 0.04) : 1);
+        setIsTalking((prev) => (prev === talking ? prev : talking));
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [rawBounceY, rawBounceScale]);
+
+  useEffect(() => {
+    if (!speaking) {
+      rawBounceY.set(0);
+      rawBounceScale.set(1);
+      setIsTalking(false);
+    }
+  }, [speaking, rawBounceY, rawBounceScale]);
 
   useEffect(() => {
     return () => {
@@ -39,13 +91,8 @@ export function AvatarSprite({
     };
   }, []);
 
-  const isTalking = audioLevel > 0.12;
   const activePath =
     isTalking && mood?.talking_file_path ? mood.talking_file_path : mood?.file_path ?? "";
-
-  // Subtle audio-reactive anime bounce (0..5px vertical lift & tiny gentle scale)
-  const bounceY = isTalking ? -Math.min(5, audioLevel * 7) : 0;
-  const bounceScale = isTalking ? 1 + Math.min(0.035, audioLevel * 0.04) : 1;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -94,46 +141,40 @@ export function AvatarSprite({
       className="group relative flex shrink-0 cursor-grab items-end justify-center active:cursor-grabbing"
     >
       <motion.div
-        animate={
-          isTalking
-            ? { y: bounceY, scale: bounceScale }
-            : { y: [0, -2.5, 0], scale: 1 }
-        }
+        animate={speaking ? { y: 0 } : { y: [0, -2.5, 0] }}
         transition={
-          isTalking
-            ? {
-                type: "spring",
-                stiffness: 420,
-                damping: 22,
-                mass: 0.6,
-              }
-            : {
-                y: { duration: 3.6, repeat: Infinity, ease: "easeInOut" },
-                scale: { duration: 0.2 },
-              }
+          speaking
+            ? { duration: 0.15 }
+            : { y: { duration: 3.6, repeat: Infinity, ease: "easeInOut" } }
         }
         whileHover={{ scale: 1.03 }}
-        className="flex h-full w-full items-end justify-center"
+        className="flex h-full w-full items-end justify-center will-change-transform"
       >
-        <AnimatePresence mode="wait">
-          {activePath && (
-            <motion.img
-              key={activePath}
-              src={toAssetUrl(activePath)}
-              alt={mood?.id ?? "PeekChan"}
-              draggable={false}
-              initial={{ opacity: 0, scale: 0.94 }}
-              animate={{ opacity, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              transition={{ duration: 0.14 }}
-              style={{
-                transform: flipHorizontal ? "scaleX(-1)" : undefined,
-              }}
-              className="pointer-events-none max-h-full max-w-full object-contain drop-shadow-[0_10px_18px_rgba(15,23,42,0.5)]"
-            />
-          )}
-        </AnimatePresence>
+        <motion.div
+          style={{ y: smoothBounceY, scale: smoothBounceScale }}
+          className="flex h-full w-full items-end justify-center will-change-transform"
+        >
+          <AnimatePresence mode="wait">
+            {activePath && (
+              <motion.img
+                key={activePath}
+                src={toAssetUrl(activePath)}
+                alt={mood?.id ?? "PeekChan"}
+                draggable={false}
+                decoding="async"
+                initial={{ opacity: 0, scale: 0.94 }}
+                animate={{ opacity, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.14 }}
+                style={{
+                  transform: flipHorizontal ? "scaleX(-1)" : undefined,
+                }}
+                className="pointer-events-none max-h-full max-w-full object-contain drop-shadow-[0_10px_18px_rgba(15,23,42,0.5)]"
+              />
+            )}
+          </AnimatePresence>
+        </motion.div>
       </motion.div>
     </div>
   );
-}
+});

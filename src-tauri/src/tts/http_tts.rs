@@ -35,13 +35,15 @@ pub async fn fetch_voicevox_speakers(base_url: &str) -> Result<Vec<VoicevoxSpeak
         return Err(TtsError::Config("VOICEVOX URL cannot be empty".to_string()));
     }
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| TtsError::Http(e.to_string()))?;
+    let client = crate::shared_http_client();
 
     let url = format!("{}/speakers", trimmed);
-    let resp = client.get(&url).send().await.map_err(|e| {
+    let resp = client
+        .get(&url)
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| {
         TtsError::Http(format!(
             "Could not connect to VOICEVOX at {} ({}). Make sure VOICEVOX Engine is running.",
             trimmed, e
@@ -84,14 +86,10 @@ pub struct VoicevoxTts {
 
 impl VoicevoxTts {
     pub fn new(base_url: String, speaker_id: u32) -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| Client::new());
         Self {
             base_url: base_url.trim().trim_end_matches('/').to_string(),
             speaker_id,
-            client,
+            client: crate::shared_http_client(),
         }
     }
 }
@@ -112,6 +110,7 @@ impl TtsEngine for VoicevoxTts {
         let query_resp = self
             .client
             .post(&query_url)
+            .timeout(Duration::from_secs(30))
             .query(&[("text", text), ("speaker", speaker_str.as_str())])
             .send()
             .await
@@ -152,6 +151,7 @@ impl TtsEngine for VoicevoxTts {
         let synth_resp = self
             .client
             .post(&synth_url)
+            .timeout(Duration::from_secs(30))
             .query(&[("speaker", speaker_str.as_str())])
             .json(&audio_query)
             .send()
@@ -193,10 +193,6 @@ impl OpenAiCompatTts {
         voice: String,
         api_key: Option<String>,
     ) -> Self {
-        let client = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| Client::new());
         Self {
             endpoint_url: endpoint_url.trim().to_string(),
             model: if model.trim().is_empty() {
@@ -210,7 +206,7 @@ impl OpenAiCompatTts {
                 voice.trim().to_string()
             },
             api_key,
-            client,
+            client: crate::shared_http_client(),
         }
     }
 }
@@ -236,7 +232,11 @@ impl TtsEngine for OpenAiCompatTts {
             "response_format": "wav"
         });
 
-        let mut req = self.client.post(&self.endpoint_url).json(&payload);
+        let mut req = self
+            .client
+            .post(&self.endpoint_url)
+            .timeout(Duration::from_secs(30))
+            .json(&payload);
         if let Some(ref key) = self.api_key {
             let trimmed = key.trim();
             if !trimmed.is_empty() {

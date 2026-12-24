@@ -3,8 +3,9 @@ pub mod http_tts;
 pub mod model_manager;
 pub mod sherpa;
 
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc as std_mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,7 +15,7 @@ use rodio::{OutputStream, Sink, Source};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use thiserror::Error;
-use tokio::sync::{mpsc, oneshot, Notify};
+use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::config::{TtsEngineKind, VoiceConfig};
 use crate::tts::dsp::apply_anime_voice_dsp;
@@ -123,13 +124,25 @@ struct SpeechJob {
     app: AppHandle,
 }
 
+struct PlayCompletion {
+    pending_jobs: Arc<AtomicU64>,
+    idle_notify: Arc<Notify>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for PlayCompletion {
+    fn drop(&mut self) {
+        decrement_pending(&self.pending_jobs, &self.idle_notify);
+    }
+}
+
 enum PlayerCmd {
     Play {
         generation: u64,
         samples: Vec<f32>,
         sample_rate: u32,
         app: AppHandle,
-        done_tx: oneshot::Sender<()>,
+        completion: Option<PlayCompletion>,
     },
     Stop {
         app: Option<AppHandle>,
@@ -338,14 +351,13 @@ impl TtsManager {
         let duration_ms = ((samples.len() as f64 / synth.buffer.sample_rate.max(1) as f64) * 1000.0)
             .round() as u64;
 
-        let (done_tx, _done_rx) = oneshot::channel();
         self.player_tx
             .send(PlayerCmd::Play {
                 generation,
                 samples,
                 sample_rate: synth.buffer.sample_rate,
                 app,
-                done_tx,
+                completion: None,
             })
             .map_err(|_| "Audio playback thread is unavailable".to_string())?;
 
@@ -508,9 +520,23 @@ async fn run_tts_worker(
     player_tx: std_mpsc::Sender<PlayerCmd>,
 ) {
     let models = ModelManager::new(&app_data_dir);
+    // Pipeline up to 2 sentences ahead so sentence N+1 synthesizes while sentence N plays,
+    // eliminating inter-sentence dead air while keeping memory bounded and barge-in instant.
+    let pipeline_slots = Arc::new(Semaphore::new(2));
 
     while let Some(job) = rx.recv().await {
         if active_generation.load(Ordering::SeqCst) != job.generation {
+            decrement_pending(&pending_jobs, &idle_notify);
+            continue;
+        }
+
+        let Ok(permit) = Arc::clone(&pipeline_slots).acquire_owned().await else {
+            decrement_pending(&pending_jobs, &idle_notify);
+            break;
+        };
+
+        if active_generation.load(Ordering::SeqCst) != job.generation {
+            drop(permit);
             decrement_pending(&pending_jobs, &idle_notify);
             continue;
         }
@@ -527,6 +553,7 @@ async fn run_tts_worker(
         .await;
 
         if active_generation.load(Ordering::SeqCst) != job.generation {
+            drop(permit);
             decrement_pending(&pending_jobs, &idle_notify);
             continue;
         }
@@ -546,20 +573,23 @@ async fn run_tts_worker(
                 .await
                 .unwrap_or_default();
 
-                if active_generation.load(Ordering::SeqCst) == job.generation && !samples.is_empty() {
-                    let (done_tx, done_rx) = oneshot::channel();
-                    if player_tx
-                        .send(PlayerCmd::Play {
-                            generation: job.generation,
-                            samples,
-                            sample_rate: sr,
-                            app: job.app.clone(),
-                            done_tx,
-                        })
-                        .is_ok()
-                    {
-                        let _ = done_rx.await;
-                    }
+                if active_generation.load(Ordering::SeqCst) == job.generation && !samples.is_empty()
+                {
+                    let completion = PlayCompletion {
+                        pending_jobs: Arc::clone(&pending_jobs),
+                        idle_notify: Arc::clone(&idle_notify),
+                        _permit: permit,
+                    };
+                    // `PlayCompletion::drop` automatically decrements `pending_jobs` and releases
+                    // the pipeline slot once playback finishes (or if the command is dropped on barge-in).
+                    let _ = player_tx.send(PlayerCmd::Play {
+                        generation: job.generation,
+                        samples,
+                        sample_rate: sr,
+                        app: job.app.clone(),
+                        completion: Some(completion),
+                    });
+                    continue;
                 }
             }
             Err(TtsError::Cancelled) => {}
@@ -569,6 +599,7 @@ async fn run_tts_worker(
             }
         }
 
+        drop(permit);
         decrement_pending(&pending_jobs, &idle_notify);
     }
 }
@@ -590,10 +621,10 @@ fn spawn_audio_player_thread(
         .name("peekchan-audio-player".to_string())
         .spawn(move || {
             let mut output_stream: Option<(OutputStream, rodio::OutputStreamHandle)> = None;
-            let mut pending_cmd: Option<PlayerCmd> = None;
+            let mut pending_cmds: VecDeque<PlayerCmd> = VecDeque::new();
 
             loop {
-                let cmd = match pending_cmd.take() {
+                let cmd = match pending_cmds.pop_front() {
                     Some(c) => c,
                     None => match rx.recv() {
                         Ok(c) => c,
@@ -603,6 +634,7 @@ fn spawn_audio_player_thread(
 
                 match cmd {
                     PlayerCmd::Stop { app } => {
+                        pending_cmds.clear();
                         is_speaking.store(false, Ordering::SeqCst);
                         if let Some(a) = app {
                             let _ = a.emit("peekchan://audio-level", 0.0_f32);
@@ -614,10 +646,10 @@ fn spawn_audio_player_thread(
                         samples,
                         sample_rate,
                         app,
-                        done_tx,
+                        completion,
                     } => {
                         if active_generation.load(Ordering::SeqCst) != generation {
-                            let _ = done_tx.send(());
+                            drop(completion);
                             continue;
                         }
 
@@ -630,14 +662,14 @@ fn spawn_audio_player_thread(
                                         "peekchan://tts-error",
                                         format!("Audio output unavailable: {}", err),
                                     );
-                                    let _ = done_tx.send(());
+                                    drop(completion);
                                     continue;
                                 }
                             }
                         }
 
                         let Some((_, ref handle)) = output_stream else {
-                            let _ = done_tx.send(());
+                            drop(completion);
                             continue;
                         };
 
@@ -647,7 +679,7 @@ fn spawn_audio_player_thread(
                                 tracing::error!("Failed to create rodio Sink: {}", err);
                                 // Drop stream so next playback retries device initialization
                                 output_stream = None;
-                                let _ = done_tx.send(());
+                                drop(completion);
                                 continue;
                             }
                         };
@@ -655,41 +687,85 @@ fn spawn_audio_player_thread(
                         is_speaking.store(true, Ordering::SeqCst);
                         let _ = app.emit("peekchan://tts-speaking", true);
 
+                        let level_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
                         let buf = SamplesBuffer::new(1, sample_rate.max(8000), samples);
-                        let tapped = RmsTapSource::new(buf, app.clone());
+                        let tapped = RmsTapSource::new(buf, Arc::clone(&level_bits));
                         sink.append(tapped);
 
+                        let mut last_emitted_level = 0.0_f32;
+                        let mut last_level_emit = Instant::now() - Duration::from_millis(50);
+
                         // Poll playback cleanly so `Stop` or barge-in interrupts within ~25ms
-                        // without ever dropping a queued `PlayerCmd::Play` command.
+                        // and RMS amplitude events are emitted off the real-time audio thread.
                         loop {
                             if active_generation.load(Ordering::SeqCst) != generation {
                                 sink.stop();
+                                pending_cmds.clear();
                                 break;
                             }
-                            match rx.try_recv() {
-                                Ok(PlayerCmd::Stop { .. }) => {
-                                    sink.stop();
-                                    break;
-                                }
-                                Ok(next_play @ PlayerCmd::Play { .. }) => {
-                                    pending_cmd = Some(next_play);
-                                    if active_generation.load(Ordering::SeqCst) != generation {
+                            loop {
+                                match rx.try_recv() {
+                                    Ok(PlayerCmd::Stop { .. }) => {
                                         sink.stop();
+                                        pending_cmds.clear();
                                         break;
                                     }
+                                    Ok(next_play @ PlayerCmd::Play { .. }) => {
+                                        pending_cmds.push_back(next_play);
+                                    }
+                                    Err(_) => break,
                                 }
-                                Err(_) => {}
                             }
-                            if sink.empty() {
+                            if active_generation.load(Ordering::SeqCst) != generation
+                                || sink.empty()
+                            {
                                 break;
                             }
+
+                            if last_level_emit.elapsed() >= Duration::from_millis(45) {
+                                last_level_emit = Instant::now();
+                                let lvl = f32::from_bits(level_bits.load(Ordering::Relaxed));
+                                if (lvl - last_emitted_level).abs() > 0.006
+                                    || (lvl == 0.0 && last_emitted_level != 0.0)
+                                {
+                                    last_emitted_level = lvl;
+                                    let _ = app.emit("peekchan://audio-level", lvl);
+                                }
+                            }
+
                             std::thread::sleep(Duration::from_millis(25));
                         }
 
-                        is_speaking.store(false, Ordering::SeqCst);
-                        let _ = app.emit("peekchan://audio-level", 0.0_f32);
-                        let _ = app.emit("peekchan://tts-speaking", false);
-                        let _ = done_tx.send(());
+                        // Drain any newly queued commands from the channel so we can tell if
+                        // another sentence in the same generation is ready back-to-back.
+                        while let Ok(next_cmd) = rx.try_recv() {
+                            match next_cmd {
+                                PlayerCmd::Stop { .. } => {
+                                    pending_cmds.clear();
+                                    break;
+                                }
+                                next_play @ PlayerCmd::Play { .. } => {
+                                    pending_cmds.push_back(next_play);
+                                }
+                            }
+                        }
+
+                        let has_next_same_gen = matches!(
+                            pending_cmds.front(),
+                            Some(PlayerCmd::Play {
+                                generation: next_gen,
+                                ..
+                            }) if *next_gen == generation
+                                && active_generation.load(Ordering::SeqCst) == generation
+                        );
+
+                        drop(completion);
+
+                        if !has_next_same_gen {
+                            is_speaking.store(false, Ordering::SeqCst);
+                            let _ = app.emit("peekchan://audio-level", 0.0_f32);
+                            let _ = app.emit("peekchan://tts-speaking", false);
+                        }
                     }
                 }
             }
@@ -699,14 +775,14 @@ fn spawn_audio_player_thread(
     tx
 }
 
-/// Custom `rodio::Source` wrapper that taps live mono PCM samples and emits smoothed
-/// RMS amplitude (`0.0..=1.0`) at ~20 Hz (`peekchan://audio-level`) for avatar talking bounce.
+/// Custom `rodio::Source` wrapper that taps live mono PCM samples and writes smoothed
+/// RMS amplitude (`0.0..=1.0`) to a lock-free `AtomicU32` (never doing IPC/locks on the audio thread).
 struct RmsTapSource<S>
 where
     S: Source<Item = f32>,
 {
     inner: S,
-    app: AppHandle,
+    level_bits: Arc<AtomicU32>,
     window_samples: usize,
     accum_sq: f32,
     count: usize,
@@ -717,14 +793,14 @@ impl<S> RmsTapSource<S>
 where
     S: Source<Item = f32>,
 {
-    fn new(inner: S, app: AppHandle) -> Self {
-        // ~50ms window => 20 Hz amplitude events
+    fn new(inner: S, level_bits: Arc<AtomicU32>) -> Self {
+        // ~50ms window => 20 Hz amplitude updates
         let sr = inner.sample_rate().max(8000) as usize;
         let channels = inner.channels().max(1) as usize;
         let window_samples = ((sr * channels) / 20).max(256);
         Self {
             inner,
-            app,
+            level_bits,
             window_samples,
             accum_sq: 0.0,
             count: 0,
@@ -749,7 +825,8 @@ where
             // Boost speech RMS (typically 0.05..0.28) into an expressive 0.0..1.0 animation curve
             let normalized = (rms * 3.8).clamp(0.0, 1.0);
             self.smoothed = self.smoothed * 0.35 + normalized * 0.65;
-            let _ = self.app.emit("peekchan://audio-level", self.smoothed);
+            self.level_bits
+                .store(self.smoothed.to_bits(), Ordering::Relaxed);
             self.accum_sq = 0.0;
             self.count = 0;
         }
@@ -808,5 +885,23 @@ mod tests {
             "Hello world! nice"
         );
         assert_eq!(sanitize_for_speech("... !!!"), "");
+    }
+
+    #[test]
+    fn rms_tap_source_updates_atomic_level_without_blocking() {
+        let samples = vec![0.25_f32; 2400]; // 100ms at 24 kHz (2 windows of 1200 samples)
+        let buf = SamplesBuffer::new(1, 24_000, samples);
+        let level_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
+        let mut tapped = RmsTapSource::new(buf, Arc::clone(&level_bits));
+
+        let drained: Vec<f32> = tapped.by_ref().collect();
+        assert_eq!(drained.len(), 2400);
+
+        let level = f32::from_bits(level_bits.load(Ordering::Relaxed));
+        assert!(
+            level > 0.5 && level <= 1.0,
+            "Expected boosted RMS level in (0.5, 1.0], got {}",
+            level
+        );
     }
 }
