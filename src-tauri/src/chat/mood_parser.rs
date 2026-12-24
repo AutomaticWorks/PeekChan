@@ -60,12 +60,22 @@ impl MoodParser {
 
                 self.tag_buffer.push(ch);
 
-                // While still matching `[mood:` prefix, bail early if it cannot match.
+                // While still building the `[mood:` prefix, bail early if it cannot match.
                 if self.tag_buffer.len() <= MOOD_PREFIX.len() {
                     let lower = self.tag_buffer.to_ascii_lowercase();
                     if !MOOD_PREFIX.starts_with(&lower) {
                         self.flush_literal_buffer(&mut text_acc);
                     }
+                    continue;
+                }
+
+                // A multi-byte UTF-8 character pushed onto a partial prefix (e.g. `[mood：`,
+                // `[mo🎉`) can jump `tag_buffer.len()` past `MOOD_PREFIX.len()` in one step.
+                // Verify the full ASCII `[mood:` prefix before treating the buffer as a tag.
+                if !self.tag_buffer.is_char_boundary(MOOD_PREFIX.len())
+                    || !self.tag_buffer[..MOOD_PREFIX.len()].eq_ignore_ascii_case(MOOD_PREFIX)
+                {
+                    self.flush_literal_buffer(&mut text_acc);
                     continue;
                 }
 
@@ -88,7 +98,7 @@ impl MoodParser {
                     continue;
                 }
 
-                if self.tag_buffer.len() > MAX_TAG_BUFFER_LEN {
+                if self.tag_buffer.chars().count() > MAX_TAG_BUFFER_LEN {
                     self.flush_literal_buffer(&mut text_acc);
                 }
             } else if ch == '[' {
@@ -390,5 +400,47 @@ mod tests {
         assert!(text.starts_with("[mood:happy\nNext line "));
         assert!(text.contains(&long_broken));
         assert!(text.ends_with(" Done!"));
+    }
+
+    #[test]
+    fn handles_multibyte_utf8_chars_inside_partial_mood_prefix_without_panicking() {
+        // Multi-byte UTF-8 chars right after `[mo`, `[moo`, or `[mood` push the
+        // buffer's byte length past `MOOD_PREFIX.len()` (6) without matching `[mood:`.
+        let cases = [
+            "[mood：happy] こんにちは！",
+            "[mo🎉] Party!",
+            "[moo日] Test",
+            "[moodé] Café",
+            "[mood—note] [mood:happy] Yay!",
+            "[mood：note][mood:happy] Yay!",
+        ];
+
+        for input in cases {
+            // Test both single-chunk and per-character streaming
+            let single_chars: Vec<String> = input.chars().map(|c| c.to_string()).collect();
+            let char_refs: Vec<&str> = single_chars.iter().map(|s| s.as_str()).collect();
+
+            for chunks in [vec![input], char_refs] {
+                let mut p = default_parser();
+                let (moods, text) = collect_stream(&mut p, &chunks);
+
+                if input == "[mood—note] [mood:happy] Yay!" {
+                    assert_eq!(moods, vec!["happy"]);
+                    assert_eq!(text, "[mood—note] Yay!");
+                } else if input == "[mood：note][mood:happy] Yay!" {
+                    assert_eq!(moods, vec!["happy"]);
+                    assert_eq!(text, "[mood：note] Yay!");
+                } else {
+                    assert!(moods.is_empty(), "Unexpected moods for {input:?}: {moods:?}");
+                    assert_eq!(text, input);
+                }
+            }
+        }
+
+        // Valid `[mood:...]` with multibyte Unicode inside the mood value still falls back cleanly
+        let mut p = default_parser();
+        let (moods, text) = collect_stream(&mut p, &["[mood:😊] Hello!"]);
+        assert_eq!(moods, vec!["idle"]);
+        assert_eq!(text, "Hello!");
     }
 }
