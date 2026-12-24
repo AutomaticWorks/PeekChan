@@ -159,15 +159,17 @@ fn wsola_time_stretch(input: &[f32], sample_rate: u32, stretch_factor: f32) -> V
 fn cross_correlation(a: &[f32], b: &[f32]) -> f32 {
     let mut dot = 0.0_f32;
     let mut energy = 1e-8_f32;
-    // Stride by 2 samples for fast correlation on speech waveforms
+    // Stride by 2 samples using fixed-size chunks so LLVM eliminates bounds checks and auto-vectorizes
     let len = a.len().min(b.len());
-    let mut i = 0;
-    while i < len {
-        let av = a[i];
-        let bv = b[i];
+    let (a_chunks, a_rem) = a[..len].as_chunks::<2>();
+    let (b_chunks, b_rem) = b[..len].as_chunks::<2>();
+    for (&[av, _], &[bv, _]) in a_chunks.iter().zip(b_chunks.iter()) {
         dot += av * bv;
         energy += bv * bv;
-        i += 2;
+    }
+    if let (Some(&av), Some(&bv)) = (a_rem.first(), b_rem.first()) {
+        dot += av * bv;
+        energy += bv * bv;
     }
     dot / energy.sqrt()
 }
@@ -182,18 +184,27 @@ fn resample_cubic(input: &[f32], target_len: usize) -> Vec<f32> {
     }
 
     let mut out = Vec::with_capacity(target_len);
-    let last_idx = (input.len() - 1) as f64;
+    let last_usize = input.len() - 1;
+    let last_idx = last_usize as f64;
     let ratio = last_idx / (target_len.saturating_sub(1).max(1)) as f64;
 
     for i in 0..target_len {
         let pos = i as f64 * ratio;
-        let idx = pos.floor() as isize;
+        let idx = pos as usize;
         let t = (pos - idx as f64) as f32;
 
-        let p0 = sample_clamped(input, idx - 1);
-        let p1 = sample_clamped(input, idx);
-        let p2 = sample_clamped(input, idx + 1);
-        let p3 = sample_clamped(input, idx + 2);
+        // Fast branchless interior path covers >99.9% of audio samples without clamping
+        let (p0, p1, p2, p3) = if idx >= 1 && idx + 2 <= last_usize {
+            (input[idx - 1], input[idx], input[idx + 1], input[idx + 2])
+        } else {
+            let i_isize = idx as isize;
+            (
+                sample_clamped(input, i_isize - 1),
+                sample_clamped(input, i_isize),
+                sample_clamped(input, i_isize + 1),
+                sample_clamped(input, i_isize + 2),
+            )
+        };
 
         let a0 = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
         let a1 = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;

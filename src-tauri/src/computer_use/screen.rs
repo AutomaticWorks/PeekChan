@@ -3,8 +3,8 @@ use std::io::Cursor;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
-use image::imageops::FilterType;
-use image::DynamicImage;
+use image::imageops::{resize, FilterType};
+use image::ExtendedColorType;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use xcap::Monitor;
@@ -145,20 +145,21 @@ pub fn capture_active_monitor(
     let (target_w, target_h) =
         compute_downscaled_dimensions(capture_width, capture_height, max_edge);
 
-    let dyn_img = DynamicImage::ImageRgba8(rgba);
-    let resized = if target_w != capture_width || target_h != capture_height {
-        dyn_img.resize_exact(target_w, target_h, FilterType::Triangle)
+    // Resize directly on the RGBA buffer when downscaling (fewer intermediate wrappers)
+    // and pack RGBA -> RGB in a single contiguous pass for JPEG encoding.
+    let resized_rgba = if target_w != capture_width || target_h != capture_height {
+        resize(&rgba, target_w, target_h, FilterType::Triangle)
     } else {
-        dyn_img
+        rgba
     };
 
-    let rgb = resized.to_rgb8();
+    let rgb_bytes = pack_rgba_to_rgb(resized_rgba.as_raw());
     let mut jpeg_buf: Vec<u8> = Vec::with_capacity((target_w * target_h / 4) as usize);
     {
         let mut encoder =
             JpegEncoder::new_with_quality(Cursor::new(&mut jpeg_buf), jpeg_quality.clamp(40, 95));
         encoder
-            .encode_image(&rgb)
+            .encode(&rgb_bytes, target_w, target_h, ExtendedColorType::Rgb8)
             .map_err(|e| format!("Failed to encode screenshot JPEG: {}", e))?;
     }
 
@@ -213,6 +214,17 @@ pub fn current_monitor_transform(
         image_width,
         image_height,
     })
+}
+
+/// Strips the alpha channel from tightly-packed RGBA8 pixels into an RGB8 buffer
+/// in a single preallocated pass suitable for direct JPEG encoding.
+fn pack_rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
+    let (chunks, _) = rgba.as_chunks::<4>();
+    let mut rgb = Vec::with_capacity(chunks.len() * 3);
+    for &[r, g, b, _] in chunks {
+        rgb.extend_from_slice(&[r, g, b]);
+    }
+    rgb
 }
 
 fn select_target_monitor(cursor_hint: Option<(i32, i32)>) -> Result<Monitor, String> {
@@ -393,5 +405,12 @@ mod tests {
         assert_eq!((sx, sy), (1720, 720));
         let (rx, ry) = tf.screen_to_screenshot(sx, sy);
         assert!((rx - 640).abs() <= 1 && (ry - 268).abs() <= 1);
+    }
+
+    #[test]
+    fn pack_rgba_to_rgb_strips_alpha_accurately() {
+        let rgba = [10u8, 20, 30, 255, 40, 50, 60, 128];
+        let rgb = pack_rgba_to_rgb(&rgba);
+        assert_eq!(rgb, vec![10, 20, 30, 40, 50, 60]);
     }
 }

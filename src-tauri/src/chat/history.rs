@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
@@ -145,9 +146,16 @@ impl ChatHistoryStore {
                 .map_err(|e| format!("Failed to create history directory: {}", e))?;
         }
         let tmp = self.file_path.with_extension("json.tmp");
-        let serialized = serde_json::to_string_pretty(&self.entries)
-            .map_err(|e| format!("Failed to serialize history: {}", e))?;
-        fs::write(&tmp, serialized).map_err(|e| format!("Failed to write history temp: {}", e))?;
+        {
+            let file = File::create(&tmp)
+                .map_err(|e| format!("Failed to create history temp: {}", e))?;
+            let mut writer = BufWriter::new(file);
+            serde_json::to_writer(&mut writer, &self.entries)
+                .map_err(|e| format!("Failed to serialize history: {}", e))?;
+            writer
+                .flush()
+                .map_err(|e| format!("Failed to flush history temp: {}", e))?;
+        }
         fs::rename(&tmp, &self.file_path)
             .map_err(|e| format!("Failed to replace history file: {}", e))?;
         Ok(())

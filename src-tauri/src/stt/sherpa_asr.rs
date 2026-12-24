@@ -3,7 +3,6 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use reqwest::Client;
 use serde::Serialize;
 use sherpa_onnx::{
     OfflineMoonshineModelConfig, OfflineParaformerModelConfig, OfflineRecognizer,
@@ -273,13 +272,16 @@ impl SileroVadSession {
     }
 
     /// Feeds arbitrary-length 16 kHz audio and returns any finalized speech segments.
+    /// Processes 512-sample windows directly from slices without per-window heap allocations.
     pub fn accept_samples(&mut self, samples_16k: &[f32]) -> Vec<Vec<f32>> {
         self.pending.extend_from_slice(samples_16k);
         let mut segments = Vec::new();
+        let mut offset = 0usize;
 
-        while self.pending.len() >= SILERO_WINDOW_SAMPLES {
-            let window: Vec<f32> = self.pending.drain(..SILERO_WINDOW_SAMPLES).collect();
-            self.vad.accept_waveform(&window);
+        while self.pending.len().saturating_sub(offset) >= SILERO_WINDOW_SAMPLES {
+            let window = &self.pending[offset..offset + SILERO_WINDOW_SAMPLES];
+            self.vad.accept_waveform(window);
+            offset += SILERO_WINDOW_SAMPLES;
             while let Some(seg) = self.vad.front() {
                 let s = seg.samples().to_vec();
                 self.vad.pop();
@@ -287,6 +289,10 @@ impl SileroVadSession {
                     segments.push(s);
                 }
             }
+        }
+
+        if offset > 0 {
+            self.pending.drain(..offset);
         }
 
         segments
@@ -416,13 +422,11 @@ pub async fn transcribe_openai_compat(
         normalize_language_hint(language).as_deref(),
     );
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| SttError::Http(e.to_string()))?;
+    let client = crate::shared_http_client();
 
     let mut req = client
         .post(url)
+        .timeout(Duration::from_secs(60))
         .header(
             reqwest::header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={}", boundary),

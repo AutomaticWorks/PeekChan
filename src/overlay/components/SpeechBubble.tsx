@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertCircle,
@@ -38,7 +38,7 @@ interface SpeechBubbleProps {
   onHoverChange?: (hovering: boolean) => void;
 }
 
-export function SpeechBubble({
+export const SpeechBubble = memo(function SpeechBubble({
   text,
   statusPill,
   streaming = false,
@@ -293,4 +293,4 @@ export function SpeechBubble({
       )}
     </motion.div>
   );
-}
+});

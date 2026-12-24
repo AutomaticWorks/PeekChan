@@ -3,7 +3,8 @@ pub mod input;
 pub mod screen;
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -207,9 +208,16 @@ impl ActionAuditStore {
                 .map_err(|e| format!("Failed to create audit log directory: {}", e))?;
         }
         let tmp = self.file_path.with_extension("json.tmp");
-        let serialized = serde_json::to_string_pretty(&self.entries)
-            .map_err(|e| format!("Failed to serialize audit log: {}", e))?;
-        fs::write(&tmp, serialized).map_err(|e| format!("Failed to write audit log temp: {}", e))?;
+        {
+            let file = File::create(&tmp)
+                .map_err(|e| format!("Failed to create audit log temp: {}", e))?;
+            let mut writer = BufWriter::new(file);
+            serde_json::to_writer(&mut writer, &self.entries)
+                .map_err(|e| format!("Failed to serialize audit log: {}", e))?;
+            writer
+                .flush()
+                .map_err(|e| format!("Failed to flush audit log temp: {}", e))?;
+        }
         fs::rename(&tmp, &self.file_path)
             .map_err(|e| format!("Failed to replace audit log file: {}", e))?;
         Ok(())

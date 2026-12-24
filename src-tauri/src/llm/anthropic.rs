@@ -27,10 +27,7 @@ pub struct AnthropicProvider {
 
 impl AnthropicProvider {
     pub fn new(base_url: String, api_key: Option<String>, default_model: String) -> Self {
-        let client = Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .build()
-            .unwrap_or_else(|_| Client::new());
+        let client = crate::shared_http_client();
 
         Self {
             base_url: base_url.trim().trim_end_matches('/').to_string(),

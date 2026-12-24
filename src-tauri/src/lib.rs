@@ -9,7 +9,8 @@ pub mod tts;
 pub mod windows;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -29,6 +30,23 @@ pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, 
         tracing::warn!("Recovered from poisoned mutex");
         poisoned.into_inner()
     })
+}
+
+/// Process-wide pooled HTTP client so LLM, TTS, and STT requests reuse TLS sessions
+/// and HTTP keep-alive connections instead of rebuilding a fresh `reqwest::Client` per call.
+pub(crate) fn shared_http_client() -> reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .pool_idle_timeout(Duration::from_secs(90))
+                .pool_max_idle_per_host(6)
+                .tcp_nodelay(true)
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone()
 }
 
 pub struct AppState {

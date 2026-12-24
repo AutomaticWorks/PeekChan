@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import {
   CheckCircle2,
   ChevronDown,
@@ -109,7 +110,13 @@ const DEEPSEEK_QUICK_PRESETS = [
 ];
 
 export function BrainSettings() {
-  const { config, patchConfig, pushToast } = useDashboardStore();
+  const { config, patchConfig, pushToast } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      patchConfig: s.patchConfig,
+      pushToast: s.pushToast,
+    })),
+  );
   const [keyStatus, setKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);

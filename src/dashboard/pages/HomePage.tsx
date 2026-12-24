@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useShallow } from "zustand/react/shallow";
 import {
   AlertCircle,
   Brain,
@@ -28,7 +29,16 @@ import type {
 
 export function HomePage() {
   const { config, activePack, overlayVisible, setActiveTab, patchConfig, pushToast } =
-    useDashboardStore();
+    useDashboardStore(
+      useShallow((s) => ({
+        config: s.config,
+        activePack: s.activePack,
+        overlayVisible: s.overlayVisible,
+        setActiveTab: s.setActiveTab,
+        patchConfig: s.patchConfig,
+        pushToast: s.pushToast,
+      })),
+    );
   const [previewMoodId, setPreviewMoodId] = useState<string | null>(null);
   const [brainKeyStatus, setBrainKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [ttsStatus, setTtsStatus] = useState<TtsStatusInfo | null>(null);

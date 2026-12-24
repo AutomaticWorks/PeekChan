@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { useShallow } from "zustand/react/shallow";
 import {
   Check,
   ChevronDown,
@@ -23,8 +24,25 @@ import { fileToBase64, tauriClient, toAssetUrl } from "../../shared/tauriClient"
 import type { CharacterPack, ResolvedMood } from "../../shared/types";
 
 export function AvatarStudio() {
-  const { config, packs, activePack, patchConfig, refreshPacks, pushToast } =
-    useDashboardStore();
+  const {
+    config,
+    packs,
+    activePack,
+    patchConfig,
+    patchConfigDebounced,
+    refreshPacks,
+    pushToast,
+  } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      packs: s.packs,
+      activePack: s.activePack,
+      patchConfig: s.patchConfig,
+      patchConfigDebounced: s.patchConfigDebounced,
+      refreshPacks: s.refreshPacks,
+      pushToast: s.pushToast,
+    })),
+  );
 
   const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
@@ -412,12 +430,13 @@ export function AvatarStudio() {
                   max={420}
                   step={10}
                   value={config.overlay.avatar_size}
-                  onChange={(e) =>
-                    void patchConfig((c) => ({
+                  onChange={(e) => {
+                    const size = Number(e.target.value);
+                    patchConfigDebounced((c) => ({
                       ...c,
-                      overlay: { ...c.overlay, avatar_size: Number(e.target.value) },
-                    }))
-                  }
+                      overlay: { ...c.overlay, avatar_size: size },
+                    }), 140);
+                  }}
                   className="mt-2 w-full accent-sky-500"
                 />
               </div>
@@ -435,12 +454,13 @@ export function AvatarStudio() {
                   max={100}
                   step={5}
                   value={Math.round(config.overlay.opacity * 100)}
-                  onChange={(e) =>
-                    void patchConfig((c) => ({
+                  onChange={(e) => {
+                    const nextOpacity = Number(e.target.value) / 100;
+                    patchConfigDebounced((c) => ({
                       ...c,
-                      overlay: { ...c.overlay, opacity: Number(e.target.value) / 100 },
-                    }))
-                  }
+                      overlay: { ...c.overlay, opacity: nextOpacity },
+                    }), 140);
+                  }}
                   className="mt-2 w-full accent-sky-500"
                 />
               </div>
@@ -460,12 +480,13 @@ export function AvatarStudio() {
                   max={30}
                   step={1}
                   value={config.overlay.bubble_auto_fade_secs}
-                  onChange={(e) =>
-                    void patchConfig((c) => ({
+                  onChange={(e) => {
+                    const secs = Number(e.target.value);
+                    patchConfigDebounced((c) => ({
                       ...c,
-                      overlay: { ...c.overlay, bubble_auto_fade_secs: Number(e.target.value) },
-                    }))
-                  }
+                      overlay: { ...c.overlay, bubble_auto_fade_secs: secs },
+                    }));
+                  }}
                   className="mt-2 w-full accent-sky-500"
                 />
               </div>
@@ -485,12 +506,13 @@ export function AvatarStudio() {
                   max={15}
                   step={1}
                   value={config.overlay.idle_settle_secs}
-                  onChange={(e) =>
-                    void patchConfig((c) => ({
+                  onChange={(e) => {
+                    const secs = Number(e.target.value);
+                    patchConfigDebounced((c) => ({
                       ...c,
-                      overlay: { ...c.overlay, idle_settle_secs: Number(e.target.value) },
-                    }))
-                  }
+                      overlay: { ...c.overlay, idle_settle_secs: secs },
+                    }));
+                  }}
                   className="mt-2 w-full accent-sky-500"
                 />
               </div>
@@ -729,7 +751,7 @@ export function AvatarStudio() {
   );
 }
 
-function MoodCard({
+const MoodCard = memo(function MoodCard({
   packId,
   mood,
   isDefault,
@@ -848,6 +870,8 @@ function MoodCard({
           <img
             src={toAssetUrl(mood.file_path)}
             alt={mood.id}
+            loading="lazy"
+            decoding="async"
             className="max-h-full max-w-full object-contain"
           />
         </button>
@@ -962,4 +986,4 @@ function MoodCard({
       </div>
     </div>
   );
-}
+});

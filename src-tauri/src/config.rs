@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -333,8 +334,12 @@ impl AppConfig {
         fs::create_dir_all(app_data_dir)?;
         let path = Self::config_path(app_data_dir);
         let tmp_path = app_data_dir.join("config.json.tmp");
-        let serialized = serde_json::to_string_pretty(self)?;
-        fs::write(&tmp_path, serialized)?;
+        {
+            let file = File::create(&tmp_path)?;
+            let mut writer = BufWriter::new(file);
+            serde_json::to_writer_pretty(&mut writer, self)?;
+            writer.flush()?;
+        }
         fs::rename(&tmp_path, &path)?;
         Ok(())
     }

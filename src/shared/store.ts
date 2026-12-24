@@ -41,6 +41,10 @@ interface DashboardStore {
   refreshPacks: () => Promise<void>;
   saveConfig: (next: AppConfig) => Promise<void>;
   patchConfig: (updater: (prev: AppConfig) => AppConfig) => Promise<void>;
+  patchConfigDebounced: (
+    updater: (prev: AppConfig) => AppConfig,
+    delayMs?: number,
+  ) => void;
   setConfigFromEvent: (cfg: AppConfig) => void;
   setActivePackFromEvent: (pack: CharacterPack) => void;
   setOverlayVisible: (visible: boolean) => void;
@@ -48,6 +52,9 @@ interface DashboardStore {
 }
 
 let toastSeq = 1;
+let configWriteSeq = 0;
+let configDebounceTimer: number | null = null;
+let pendingConfigToSave: AppConfig | null = null;
 
 export const useDashboardStore = create<DashboardStore>((set, get) => ({
   config: null,
@@ -117,9 +124,17 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
   },
 
   saveConfig: async (next) => {
+    if (configDebounceTimer !== null) {
+      window.clearTimeout(configDebounceTimer);
+      configDebounceTimer = null;
+      pendingConfigToSave = null;
+    }
+    const seq = ++configWriteSeq;
     try {
       const saved = await tauriClient.updateConfig(next);
-      set({ config: saved });
+      if (seq === configWriteSeq) {
+        set({ config: saved });
+      }
     } catch (err) {
       get().pushToast(`Failed to save settings: ${String(err)}`, "error");
     }
@@ -133,7 +148,39 @@ export const useDashboardStore = create<DashboardStore>((set, get) => ({
     await get().saveConfig(next);
   },
 
-  setConfigFromEvent: (cfg) => set({ config: cfg }),
+  patchConfigDebounced: (updater, delayMs = 240) => {
+    const prev = get().config;
+    if (!prev) return;
+    const next = updater(prev);
+    set({ config: next });
+    pendingConfigToSave = next;
+    const seq = ++configWriteSeq;
+    if (configDebounceTimer !== null) {
+      window.clearTimeout(configDebounceTimer);
+    }
+    configDebounceTimer = window.setTimeout(() => {
+      configDebounceTimer = null;
+      const snapshot = pendingConfigToSave;
+      pendingConfigToSave = null;
+      if (!snapshot) return;
+      void tauriClient
+        .updateConfig(snapshot)
+        .then((saved) => {
+          if (seq === configWriteSeq) {
+            set({ config: saved });
+          }
+        })
+        .catch((err) => {
+          get().pushToast(`Failed to save settings: ${String(err)}`, "error");
+        });
+    }, delayMs);
+  },
+
+  setConfigFromEvent: (cfg) => {
+    // Avoid clobbering newer in-progress optimistic edits while a debounced write is pending
+    if (pendingConfigToSave !== null) return;
+    set({ config: cfg });
+  },
 
   setActivePackFromEvent: (pack) =>
     set((s) => ({

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use eventsource_stream::Eventsource;
-use futures_util::StreamExt;
+use futures_util::stream::{self, StreamExt};
 use reqwest::Client;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -31,10 +31,7 @@ impl OpenAiCompatProvider {
         api_key: Option<String>,
         default_model: String,
     ) -> Self {
-        let client = Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .build()
-            .unwrap_or_else(|_| Client::new());
+        let client = crate::shared_http_client();
 
         Self {
             kind,
@@ -188,64 +185,84 @@ impl OpenAiCompatProvider {
             .cloned()
             .unwrap_or_default();
 
-        let mut models = Vec::with_capacity(raw_models.len());
-        for entry in raw_models {
-            let Some(name) = entry.get("name").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let mut supports_vision = infer_vision_support(name, None);
-            let mut supports_tools = true;
-            let mut supports_reasoning = infer_reasoning_support(name);
-            let mut context_length = None;
+        let model_names: Vec<String> = raw_models
+            .into_iter()
+            .filter_map(|entry| {
+                entry
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            })
+            .collect();
 
-            // Inspect model capabilities via `/api/show` (best-effort with short timeout)
-            if let Ok(show_resp) = self
-                .client
-                .post(format!("{}/api/show", origin))
-                .timeout(Duration::from_secs(3))
-                .json(&json!({ "name": name }))
-                .send()
-                .await
-            {
-                if let Ok(show_json) = show_resp.json::<Value>().await {
-                    if let Some(caps) = show_json.get("capabilities").and_then(|v| v.as_array()) {
-                        let cap_strs: Vec<String> = caps
-                            .iter()
-                            .filter_map(|v| v.as_str().map(|s| s.to_ascii_lowercase()))
-                            .collect();
-                        if !cap_strs.is_empty() {
-                            supports_vision = cap_strs.iter().any(|c| c == "vision");
-                            supports_tools = cap_strs.iter().any(|c| c == "tools");
-                            if cap_strs.iter().any(|c| c == "thinking") {
-                                supports_reasoning = true;
+        // Inspect model capabilities via `/api/show` concurrently (bounded to 6 in-flight)
+        // instead of serially so users with many local Ollama models see fast discovery.
+        let show_url = format!("{}/api/show", origin);
+        let client = self.client.clone();
+        let mut models: Vec<ModelInfo> = stream::iter(model_names)
+            .map(|name| {
+                let client = client.clone();
+                let show_url = show_url.clone();
+                async move {
+                    let mut supports_vision = infer_vision_support(&name, None);
+                    let mut supports_tools = true;
+                    let mut supports_reasoning = infer_reasoning_support(&name);
+                    let mut context_length = None;
+
+                    if let Ok(show_resp) = client
+                        .post(&show_url)
+                        .timeout(Duration::from_secs(3))
+                        .json(&json!({ "name": name }))
+                        .send()
+                        .await
+                    {
+                        if let Ok(show_json) = show_resp.json::<Value>().await {
+                            if let Some(caps) =
+                                show_json.get("capabilities").and_then(|v| v.as_array())
+                            {
+                                let cap_strs: Vec<String> = caps
+                                    .iter()
+                                    .filter_map(|v| v.as_str().map(|s| s.to_ascii_lowercase()))
+                                    .collect();
+                                if !cap_strs.is_empty() {
+                                    supports_vision = cap_strs.iter().any(|c| c == "vision");
+                                    supports_tools = cap_strs.iter().any(|c| c == "tools");
+                                    if cap_strs.iter().any(|c| c == "thinking") {
+                                        supports_reasoning = true;
+                                    }
+                                }
                             }
-                        }
-                    }
-                    if show_json.get("projector_info").is_some() {
-                        supports_vision = true;
-                    }
-                    if let Some(info) = show_json.get("model_info").and_then(|v| v.as_object()) {
-                        for (k, v) in info {
-                            if k.ends_with(".context_length") {
-                                if let Some(n) = v.as_u64() {
-                                    context_length = Some(n as u32);
+                            if show_json.get("projector_info").is_some() {
+                                supports_vision = true;
+                            }
+                            if let Some(info) =
+                                show_json.get("model_info").and_then(|v| v.as_object())
+                            {
+                                for (k, v) in info {
+                                    if k.ends_with(".context_length") {
+                                        if let Some(n) = v.as_u64() {
+                                            context_length = Some(n as u32);
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            models.push(ModelInfo {
-                id: name.to_string(),
-                name: name.to_string(),
-                supports_vision,
-                supports_tools,
-                supports_reasoning,
-                context_length,
-                owned_by: Some("ollama".to_string()),
-            });
-        }
+                    ModelInfo {
+                        id: name.clone(),
+                        name,
+                        supports_vision,
+                        supports_tools,
+                        supports_reasoning,
+                        context_length,
+                        owned_by: Some("ollama".to_string()),
+                    }
+                }
+            })
+            .buffer_unordered(6)
+            .collect()
+            .await;
 
         models.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(models)

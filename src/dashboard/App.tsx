@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
   Brain,
@@ -22,12 +23,26 @@ import { useDashboardStore } from "../shared/store";
 import { tauriClient, toAssetUrl } from "../shared/tauriClient";
 import type { DashboardTab } from "../shared/types";
 import { HomePage } from "./pages/HomePage";
-import { AvatarStudio } from "./pages/AvatarStudio";
-import { BrainSettings } from "./pages/BrainSettings";
-import { VoiceSettings } from "./pages/VoiceSettings";
-import { PersonaSettings } from "./pages/PersonaSettings";
-import { SafetySettings } from "./pages/SafetySettings";
-import { HistoryPage } from "./pages/HistoryPage";
+
+// Code-split secondary dashboard tabs so startup loads only HomePage + core shell
+const AvatarStudio = lazy(() =>
+  import("./pages/AvatarStudio").then((m) => ({ default: m.AvatarStudio })),
+);
+const BrainSettings = lazy(() =>
+  import("./pages/BrainSettings").then((m) => ({ default: m.BrainSettings })),
+);
+const VoiceSettings = lazy(() =>
+  import("./pages/VoiceSettings").then((m) => ({ default: m.VoiceSettings })),
+);
+const PersonaSettings = lazy(() =>
+  import("./pages/PersonaSettings").then((m) => ({ default: m.PersonaSettings })),
+);
+const SafetySettings = lazy(() =>
+  import("./pages/SafetySettings").then((m) => ({ default: m.SafetySettings })),
+);
+const HistoryPage = lazy(() =>
+  import("./pages/HistoryPage").then((m) => ({ default: m.HistoryPage })),
+);
 
 const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof Home }[] = [
   { id: "home", label: "Home", icon: Home },
@@ -58,7 +73,27 @@ export function App() {
     setOverlayVisible,
     setTtsDownloadProgress,
     pushToast,
-  } = useDashboardStore();
+  } = useDashboardStore(
+    useShallow((s) => ({
+      config: s.config,
+      activePack: s.activePack,
+      activeTab: s.activeTab,
+      overlayVisible: s.overlayVisible,
+      loading: s.loading,
+      bootstrapError: s.bootstrapError,
+      toasts: s.toasts,
+      setActiveTab: s.setActiveTab,
+      dismissToast: s.dismissToast,
+      bootstrap: s.bootstrap,
+      refreshPacks: s.refreshPacks,
+      patchConfig: s.patchConfig,
+      setConfigFromEvent: s.setConfigFromEvent,
+      setActivePackFromEvent: s.setActivePackFromEvent,
+      setOverlayVisible: s.setOverlayVisible,
+      setTtsDownloadProgress: s.setTtsDownloadProgress,
+      pushToast: s.pushToast,
+    })),
+  );
 
   useEffect(() => {
     void bootstrap();
@@ -339,13 +374,21 @@ export function App() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.14, ease: "easeOut" }}
             >
-              {activeTab === "home" && <HomePage />}
-              {activeTab === "avatar" && <AvatarStudio />}
-              {activeTab === "brain" && <BrainSettings />}
-              {activeTab === "voice" && <VoiceSettings />}
-              {activeTab === "persona" && <PersonaSettings />}
-              {activeTab === "safety" && <SafetySettings />}
-              {activeTab === "history" && <HistoryPage />}
+              <Suspense
+                fallback={
+                  <div className="flex h-48 items-center justify-center text-xs text-slate-400">
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+                  </div>
+                }
+              >
+                {activeTab === "home" && <HomePage />}
+                {activeTab === "avatar" && <AvatarStudio />}
+                {activeTab === "brain" && <BrainSettings />}
+                {activeTab === "voice" && <VoiceSettings />}
+                {activeTab === "persona" && <PersonaSettings />}
+                {activeTab === "safety" && <SafetySettings />}
+                {activeTab === "history" && <HistoryPage />}
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         </div>

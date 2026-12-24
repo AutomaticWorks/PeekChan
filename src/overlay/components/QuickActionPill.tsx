@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { motion } from "framer-motion";
 import {
   MessageSquare,
@@ -26,7 +27,7 @@ interface QuickActionPillProps {
   onToggleMute: () => void;
 }
 
-export function QuickActionPill({
+export const QuickActionPill = memo(function QuickActionPill({
   mode,
   muted,
   chatOpen,
@@ -125,7 +126,7 @@ export function QuickActionPill({
       </PillButton>
     </motion.div>
   );
-}
+});
 
 function PillButton({
   active,
