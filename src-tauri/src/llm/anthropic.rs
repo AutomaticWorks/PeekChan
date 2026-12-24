@@ -157,8 +157,10 @@ impl LlmProvider for AnthropicProvider {
                             blocks.push(json!({ "type": "text", "text": text }));
                         }
                         for tc in &msg.tool_calls {
-                            let input: Value = serde_json::from_str(&tc.arguments)
-                                .unwrap_or_else(|_| json!({}));
+                            let input: Value = match serde_json::from_str(&tc.arguments) {
+                                Ok(Value::Object(map)) => Value::Object(map),
+                                _ => json!({}),
+                            };
                             blocks.push(json!({
                                 "type": "tool_use",
                                 "id": tc.id,
@@ -509,12 +511,21 @@ impl LlmProvider for AnthropicProvider {
     }
 }
 
-/// Ensures messages conform to Anthropic's strict alternating user/assistant role contract
-/// (merges consecutive same-role messages that can appear after a failed turn in chat history).
+/// Ensures messages conform to Anthropic's strict message contract:
+/// - Drops empty-content messages that Anthropic rejects with HTTP 400.
+/// - Strips leading non-`user` messages (e.g. an orphaned `assistant` reply at the start of a
+///   rolling history window, which Anthropic rejects with `first message must use the "user" role`).
+/// - Merges consecutive same-role messages that can appear after a failed/cancelled turn.
 fn normalize_anthropic_messages(raw: Vec<Value>) -> Vec<Value> {
     let mut normalized: Vec<Value> = Vec::with_capacity(raw.len());
     for msg in raw {
+        if !has_non_empty_content(msg.get("content")) {
+            continue;
+        }
         let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        if normalized.is_empty() && role != "user" {
+            continue;
+        }
         let same_as_prev = normalized
             .last()
             .and_then(|prev| prev.get("role"))
@@ -533,6 +544,14 @@ fn normalize_anthropic_messages(raw: Vec<Value>) -> Vec<Value> {
         normalized.push(msg);
     }
     normalized
+}
+
+fn has_non_empty_content(content: Option<&Value>) -> bool {
+    match content {
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(arr)) => !arr.is_empty(),
+        _ => false,
+    }
 }
 
 fn content_to_blocks(content: Value) -> Vec<Value> {
@@ -559,5 +578,46 @@ mod tests {
         assert_eq!(merged[0]["role"], "user");
         assert_eq!(merged[0]["content"].as_array().unwrap().len(), 2);
         assert_eq!(merged[1]["role"], "assistant");
+    }
+
+    #[test]
+    fn strips_leading_assistant_and_empty_messages_for_anthropic() {
+        let msgs = vec![
+            json!({ "role": "assistant", "content": "Orphaned reply from previous window" }),
+            json!({ "role": "assistant", "content": "Another leading assistant" }),
+            json!({ "role": "user", "content": "First user message" }),
+            json!({ "role": "assistant", "content": "" }),
+            json!({ "role": "user", "content": "Follow-up after empty assistant" }),
+            json!({ "role": "assistant", "content": [] }),
+            json!({ "role": "assistant", "content": "Valid reply" }),
+        ];
+        let normalized = normalize_anthropic_messages(msgs);
+        assert_eq!(normalized.len(), 2);
+        assert_eq!(normalized[0]["role"], "user");
+        let user_blocks = normalized[0]["content"].as_array().unwrap();
+        assert_eq!(user_blocks.len(), 2);
+        assert_eq!(user_blocks[0]["text"], "First user message");
+        assert_eq!(user_blocks[1]["text"], "Follow-up after empty assistant");
+        assert_eq!(normalized[1]["role"], "assistant");
+        assert_eq!(normalized[1]["content"], "Valid reply");
+    }
+
+    #[test]
+    fn preserves_tool_use_and_tool_result_blocks_when_normalizing() {
+        let msgs = vec![
+            json!({ "role": "user", "content": "Check my screen" }),
+            json!({
+                "role": "assistant",
+                "content": [{ "type": "tool_use", "id": "toolu_1", "name": "observe_desktop", "input": {} }]
+            }),
+            json!({
+                "role": "user",
+                "content": [{ "type": "tool_result", "tool_use_id": "toolu_1", "content": "" }]
+            }),
+        ];
+        let normalized = normalize_anthropic_messages(msgs);
+        assert_eq!(normalized.len(), 3);
+        assert_eq!(normalized[1]["content"][0]["type"], "tool_use");
+        assert_eq!(normalized[2]["content"][0]["type"], "tool_result");
     }
 }

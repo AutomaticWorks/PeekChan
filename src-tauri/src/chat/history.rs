@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
-use crate::llm::ChatMessage;
+use crate::llm::{ChatMessage, ChatRole};
 
 const MAX_STORED_ENTRIES: usize = 500;
 
@@ -93,7 +93,12 @@ impl ChatHistoryStore {
         self.save()
     }
 
-    /// Returns the most recent `limit` messages converted into LLM [`ChatMessage`]s.
+    /// Returns up to the most recent `limit` messages converted into LLM [`ChatMessage`]s.
+    ///
+    /// Drops any leading `assistant` messages produced when slicing the rolling window
+    /// mid-exchange so providers with strict role-ordering contracts (such as Anthropic's
+    /// Messages API and Jinja-templated local models) never receive an orphaned assistant
+    /// reply as the first conversation turn.
     pub fn recent_llm_messages(&self, limit: usize) -> Vec<ChatMessage> {
         let start = self.entries.len().saturating_sub(limit);
         self.entries[start..]
@@ -103,6 +108,7 @@ impl ChatHistoryStore {
                 "assistant" => Some(ChatMessage::assistant(e.text.clone())),
                 _ => None,
             })
+            .skip_while(|msg| msg.role != ChatRole::User)
             .collect()
     }
 
@@ -187,5 +193,49 @@ mod tests {
         let md = fs::read_to_string(&md_path).unwrap();
         assert!(md.contains("PeekChan"));
         assert!(md.contains("[mood:happy]"));
+    }
+
+    #[test]
+    fn recent_llm_messages_drops_orphaned_leading_assistant_on_window_slice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ChatHistoryStore::load_or_empty(dir.path());
+
+        // Simulate 12 completed user/assistant exchanges followed by the 13th user prompt
+        // (25 entries total). With CONTEXT_HISTORY_LIMIT = 24, a raw slice starts on A1.
+        for i in 1..=12 {
+            store.push(ChatHistoryEntry::user(format!("U{}", i)));
+            store.push(ChatHistoryEntry::assistant(
+                format!("A{}", i),
+                None,
+                None,
+                None,
+            ));
+        }
+        store.push(ChatHistoryEntry::user("U13".into()));
+
+        let recent = store.recent_llm_messages(24);
+        assert_eq!(recent.len(), 23);
+        assert_eq!(recent[0].role, ChatRole::User);
+        assert_eq!(recent[0].content.as_plain_text(), "U2");
+        assert_eq!(recent.last().unwrap().role, ChatRole::User);
+        assert_eq!(recent.last().unwrap().content.as_plain_text(), "U13");
+    }
+
+    #[test]
+    fn recent_llm_messages_handles_empty_limit_and_multiple_leading_assistants() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ChatHistoryStore::load_or_empty(dir.path());
+        store.push(ChatHistoryEntry::assistant("orphan 1".into(), None, None, None));
+        store.push(ChatHistoryEntry::assistant("orphan 2".into(), None, None, None));
+        store.push(ChatHistoryEntry::user("first real user".into()));
+        store.push(ChatHistoryEntry::assistant("reply".into(), None, None, None));
+
+        assert!(store.recent_llm_messages(0).is_empty());
+
+        let recent = store.recent_llm_messages(10);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].role, ChatRole::User);
+        assert_eq!(recent[0].content.as_plain_text(), "first real user");
+        assert_eq!(recent[1].role, ChatRole::Assistant);
     }
 }
