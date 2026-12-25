@@ -14,7 +14,11 @@ pub fn apply_anime_voice_dsp(
         return samples.to_vec();
     }
 
-    let clamped_st = pitch_semitones.clamp(-6.0, 6.0);
+    let clamped_st = if pitch_semitones.is_finite() {
+        pitch_semitones.clamp(-6.0, 6.0)
+    } else {
+        0.0
+    };
     let pitch_active = clamped_st.abs() >= 0.05;
     let brightness_active = enable_brightness && clamped_st > 0.05;
 
@@ -51,7 +55,7 @@ pub fn pitch_shift_preserve_duration(
     sample_rate: u32,
     semitones: f32,
 ) -> Vec<f32> {
-    if input.len() < 256 || semitones.abs() < 0.05 {
+    if input.len() < 256 || !semitones.is_finite() || semitones.abs() < 0.05 {
         return input.to_vec();
     }
 
@@ -93,12 +97,10 @@ fn wsola_time_stretch(input: &[f32], sample_rate: u32, stretch_factor: f32) -> V
     let mut prev_in_pos: usize = 0;
     let mut frame_idx: usize = 1;
 
+    let max_start = input.len().saturating_sub(win_len) as isize;
+
     while out_pos < out_len {
-        let ideal_in_pos = (frame_idx as f32 * ana_hop_f).round() as isize;
-        let max_start = input.len().saturating_sub(win_len) as isize;
-        if ideal_in_pos >= max_start {
-            break;
-        }
+        let ideal_in_pos = ((frame_idx as f32 * ana_hop_f).round() as isize).clamp(0, max_start);
 
         // Reference template: what naturally followed the previous selected grain
         let natural_next = prev_in_pos + syn_hop;
@@ -269,13 +271,18 @@ fn apply_high_shelf_biquad(
     }
 }
 
-/// Smooth soft-clipper keeping samples cleanly within `[-0.98, 0.98]`.
+/// Smooth C1-continuous soft-knee limiter keeping samples cleanly within `[-0.98, 0.98]`.
 fn soft_limit(samples: &mut [f32]) {
+    const KNEE: f32 = 0.85;
+    const CEILING: f32 = 0.98;
+    const HEADROOM: f32 = CEILING - KNEE;
+
     for s in samples.iter_mut() {
         if !s.is_finite() {
             *s = 0.0;
-        } else if s.abs() > 0.85 {
-            *s = 0.98 * (*s / 0.98).tanh();
+        } else if s.abs() > KNEE {
+            let excess = (s.abs() - KNEE) / HEADROOM;
+            *s = s.signum() * (KNEE + HEADROOM * excess.tanh());
         }
     }
 }
@@ -327,5 +334,65 @@ mod tests {
             orig_zc,
             shifted_zc
         );
+    }
+
+    #[test]
+    fn soft_limiter_is_continuous_monotonic_and_bounded() {
+        let mut ramp: Vec<f32> = (-200..=200).map(|i| i as f32 * 0.01).collect();
+        soft_limit(&mut ramp);
+
+        for w in ramp.windows(2) {
+            assert!(
+                w[1] >= w[0],
+                "soft_limit must be monotonic: {} followed by {}",
+                w[0],
+                w[1]
+            );
+            assert!(
+                (w[1] - w[0]) <= 0.011,
+                "soft_limit discontinuity detected: {} -> {}",
+                w[0],
+                w[1]
+            );
+        }
+
+        // Specifically verify no jump across +/-0.85 knee
+        let mut knee = vec![-0.851, -0.85, -0.849, 0.849, 0.85, 0.851, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        soft_limit(&mut knee);
+        assert!((knee[0] - knee[1]).abs() < 0.002);
+        assert!((knee[4] - knee[5]).abs() < 0.002);
+        assert!(knee.iter().all(|s| s.is_finite() && s.abs() <= 0.98));
+        assert_eq!(knee[6], 0.0);
+        assert_eq!(knee[7], 0.0);
+        assert_eq!(knee[8], 0.0);
+    }
+
+    #[test]
+    fn wsola_preserves_tail_energy_without_silence_dropout() {
+        let sr = 24_000;
+        let wave = sine_wave(260.0, sr, 0.3);
+
+        for st in [4.0_f32, 6.0, -4.0] {
+            let shifted = pitch_shift_preserve_duration(&wave, sr, st);
+            assert_eq!(shifted.len(), wave.len());
+            // Last 300 samples (~12.5ms) should still have active signal, not dead zero tail
+            let tail = &shifted[shifted.len() - 300..];
+            let tail_rms = (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt();
+            assert!(
+                tail_rms > 0.1,
+                "Expected active tail energy for {}st shift, got rms={}",
+                st,
+                tail_rms
+            );
+        }
+    }
+
+    #[test]
+    fn handles_non_finite_pitch_gracefully() {
+        let wave = sine_wave(220.0, 24_000, 0.1);
+        let out_nan = apply_anime_voice_dsp(&wave, 24_000, f32::NAN, true);
+        assert_eq!(out_nan, wave);
+        let out_inf = apply_anime_voice_dsp(&wave, 24_000, f32::INFINITY, true);
+        assert_eq!(out_inf, wave);
     }
 }
