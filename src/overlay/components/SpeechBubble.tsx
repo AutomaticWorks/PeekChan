@@ -58,19 +58,64 @@ export const SpeechBubble = memo(function SpeechBubble({
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
+  const onHoverChangeRef = useRef(onHoverChange);
 
-  // Auto-scroll smoothly as streaming tokens arrive
   useEffect(() => {
-    if (streaming && scrollRef.current) {
+    onHoverChangeRef.current = onHoverChange;
+  }, [onHoverChange]);
+
+  // Reset hover state and pending copy timer on unmount so dismissing the bubble
+  // while hovered never leaves OverlayApp's auto-fade paused indefinitely.
+  useEffect(() => {
+    return () => {
+      onHoverChangeRef.current?.(false);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const canExpand = text.length > 140;
+  useEffect(() => {
+    if (!canExpand) {
+      setExpanded(false);
+    }
+  }, [canExpand]);
+
+  useEffect(() => {
+    if (streaming) {
+      stickToBottomRef.current = true;
+    }
+  }, [streaming]);
+
+  // Auto-scroll smoothly as streaming tokens arrive unless the user scrolled up to read
+  useEffect(() => {
+    if (streaming && stickToBottomRef.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [text, streaming]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+  };
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1400);
     } catch {
       // Clipboard may be unavailable
     }
@@ -106,6 +151,7 @@ export const SpeechBubble = memo(function SpeechBubble({
               type="button"
               onClick={onAbort}
               title="Stop generating / abort task"
+              aria-label="Stop generating or abort task"
               className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-rose-500/20 text-rose-300 hover:bg-rose-500/35"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
@@ -117,6 +163,8 @@ export const SpeechBubble = memo(function SpeechBubble({
       {/* Inline Human-in-the-Loop Action Confirmation / Mouse-Grab Pause Card */}
       {pendingConfirmation && onConfirmDecision && (
         <div
+          role="alertdialog"
+          aria-label={pendingConfirmation.title}
           className={`rounded-2xl border p-3 text-xs shadow-2xl shadow-slate-950/70 backdrop-blur-xl ${
             pendingConfirmation.is_mouse_grab
               ? "border-amber-400/50 bg-slate-950/96 text-amber-50"
@@ -214,13 +262,14 @@ export const SpeechBubble = memo(function SpeechBubble({
             />
           )}
 
-          {/* Hover-revealed compact bubble controls */}
-          <div className="pointer-events-none absolute -top-2.5 right-2 flex items-center gap-0.5 rounded-full border border-slate-700/80 bg-slate-900/95 px-1 py-0.5 opacity-0 shadow-lg transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+          {/* Hover- and focus-revealed compact bubble controls */}
+          <div className="pointer-events-none absolute -top-2.5 right-2 flex items-center gap-0.5 rounded-full border border-slate-700/80 bg-slate-900/95 px-1 py-0.5 opacity-0 shadow-lg transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
             {streaming && !statusPill && onAbort && (
               <button
                 type="button"
                 onClick={onAbort}
                 title="Stop response"
+                aria-label="Stop response"
                 className="rounded-full p-1 text-rose-300 hover:bg-rose-500/20"
               >
                 <Square className="h-2.5 w-2.5 fill-current" />
@@ -230,6 +279,7 @@ export const SpeechBubble = memo(function SpeechBubble({
               type="button"
               onClick={handleCopy}
               title="Copy reply"
+              aria-label={copied ? "Copied reply" : "Copy reply"}
               className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
             >
               {copied ? (
@@ -238,11 +288,13 @@ export const SpeechBubble = memo(function SpeechBubble({
                 <Copy className="h-3 w-3" />
               )}
             </button>
-            {text.length > 140 && (
+            {canExpand && (
               <button
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
                 title={expanded ? "Collapse" : "Expand"}
+                aria-label={expanded ? "Collapse speech bubble" : "Expand speech bubble"}
+                aria-expanded={expanded}
                 className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
               >
                 {expanded ? (
@@ -256,6 +308,7 @@ export const SpeechBubble = memo(function SpeechBubble({
               type="button"
               onClick={onClose}
               title="Dismiss bubble"
+              aria-label="Dismiss bubble"
               className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
             >
               <X className="h-3 w-3" />
@@ -264,8 +317,11 @@ export const SpeechBubble = memo(function SpeechBubble({
 
           <div
             ref={scrollRef}
+            onScroll={handleScroll}
+            role={isError ? "alert" : "status"}
+            aria-live="polite"
             className={`select-text overflow-y-auto pr-1 whitespace-pre-wrap ${
-              expanded ? "max-h-52" : "max-h-28"
+              expanded && canExpand ? "max-h-52" : "max-h-28"
             }`}
           >
             {isError && (
