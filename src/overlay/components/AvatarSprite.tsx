@@ -67,7 +67,8 @@ export const AvatarSprite = memo(function AvatarSprite({
         } else {
           unlisten = fn;
         }
-      });
+      })
+      .catch(() => {});
 
     return () => {
       disposed = true;
@@ -95,24 +96,32 @@ export const AvatarSprite = memo(function AvatarSprite({
     isTalking && mood?.talking_file_path ? mood.talking_file_path : mood?.file_path ?? "";
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary) return;
     pointerDownPos.current = { x: e.clientX, y: e.clientY };
     draggingRef.current = false;
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointerDownPos.current || draggingRef.current) return;
+    if ((e.buttons & 1) === 0) {
+      pointerDownPos.current = null;
+      return;
+    }
     const dx = e.clientX - pointerDownPos.current.x;
     const dy = e.clientY - pointerDownPos.current.y;
     if (Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
       draggingRef.current = true;
       pointerDownPos.current = null;
-      void getCurrentWindow().startDragging();
+      if (clickTimerRef.current !== null) {
+        window.clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+      }
+      void getCurrentWindow().startDragging().catch(() => {});
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary) return;
     const wasDragging = draggingRef.current;
     pointerDownPos.current = null;
     draggingRef.current = false;
@@ -131,14 +140,37 @@ export const AvatarSprite = memo(function AvatarSprite({
     }
   };
 
+  const handlePointerCancel = () => {
+    pointerDownPos.current = null;
+    draggingRef.current = false;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      onSingleClick();
+    } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      e.stopPropagation();
+      onDoubleClick();
+    }
+  };
+
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label="PeekChan avatar — click for quick actions, double-click or right-click for menu"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={handleKeyDown}
       onContextMenu={onContextMenu}
       style={{ width: size, height: size }}
-      className="group relative flex shrink-0 cursor-grab items-end justify-center active:cursor-grabbing"
+      className="group relative flex shrink-0 cursor-grab items-end justify-center rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 active:cursor-grabbing"
     >
       <motion.div
         animate={speaking ? { y: 0 } : { y: [0, -2.5, 0] }}
@@ -154,25 +186,27 @@ export const AvatarSprite = memo(function AvatarSprite({
           style={{ y: smoothBounceY, scale: smoothBounceScale }}
           className="flex h-full w-full items-end justify-center will-change-transform"
         >
-          <AnimatePresence mode="wait">
-            {activePath && (
-              <motion.img
-                key={activePath}
-                src={toAssetUrl(activePath)}
-                alt={mood?.id ?? "PeekChan"}
-                draggable={false}
-                decoding="async"
-                initial={{ opacity: 0, scale: 0.94 }}
-                animate={{ opacity, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.96 }}
-                transition={{ duration: 0.14 }}
-                style={{
-                  transform: flipHorizontal ? "scaleX(-1)" : undefined,
-                }}
-                className="pointer-events-none max-h-full max-w-full object-contain drop-shadow-[0_10px_18px_rgba(15,23,42,0.5)]"
-              />
-            )}
-          </AnimatePresence>
+          <div
+            style={{ transform: flipHorizontal ? "scaleX(-1)" : undefined }}
+            className="flex h-full w-full items-end justify-center"
+          >
+            <AnimatePresence mode="wait">
+              {activePath && (
+                <motion.img
+                  key={mood?.file_path ?? "none"}
+                  src={toAssetUrl(activePath)}
+                  alt={mood?.id ?? "PeekChan"}
+                  draggable={false}
+                  decoding="async"
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.14 }}
+                  className="pointer-events-none max-h-full max-w-full object-contain drop-shadow-[0_10px_18px_rgba(15,23,42,0.5)]"
+                />
+              )}
+            </AnimatePresence>
+          </div>
         </motion.div>
       </motion.div>
     </div>
