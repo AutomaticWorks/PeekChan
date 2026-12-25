@@ -288,17 +288,32 @@ impl Default for AppConfig {
     }
 }
 
+fn clamp_finite(val: f32, default: f32, min: f32, max: f32) -> f32 {
+    if val.is_finite() {
+        val.clamp(min, max)
+    } else {
+        default
+    }
+}
+
 impl AppConfig {
     pub fn sanitized(mut self) -> Self {
+        if self.theme.trim().is_empty() {
+            self.theme = "dark".to_string();
+        }
+        if self.active_character_id.trim().is_empty() {
+            self.active_character_id = "peekchan-default".to_string();
+        }
         self.overlay.avatar_size = self.overlay.avatar_size.clamp(120, 420);
-        self.overlay.opacity = self.overlay.opacity.clamp(0.3, 1.0);
+        self.overlay.opacity = clamp_finite(self.overlay.opacity, 1.0, 0.3, 1.0);
         self.overlay.bubble_auto_fade_secs = self.overlay.bubble_auto_fade_secs.clamp(2, 60);
         self.overlay.idle_settle_secs = self.overlay.idle_settle_secs.clamp(1, 30);
-        self.brain.temperature = self.brain.temperature.clamp(0.0, 2.0);
+        self.brain.temperature = clamp_finite(self.brain.temperature, 0.7, 0.0, 2.0);
         self.brain.max_tokens = self.brain.max_tokens.clamp(64, 32768);
-        self.voice.anime_pitch_semitones = self.voice.anime_pitch_semitones.clamp(-6.0, 6.0);
-        self.voice.speed = self.voice.speed.clamp(0.5, 2.0);
-        self.voice.vad_threshold = self.voice.vad_threshold.clamp(0.1, 0.95);
+        self.voice.anime_pitch_semitones =
+            clamp_finite(self.voice.anime_pitch_semitones, 1.5, -6.0, 6.0);
+        self.voice.speed = clamp_finite(self.voice.speed, 1.05, 0.5, 2.0);
+        self.voice.vad_threshold = clamp_finite(self.voice.vad_threshold, 0.5, 0.1, 0.95);
         self.voice.vad_min_silence_ms = self.voice.vad_min_silence_ms.clamp(250, 3000);
         self.safety.max_agent_steps = self.safety.max_agent_steps.clamp(1, 50);
         self
@@ -333,14 +348,22 @@ impl AppConfig {
     pub fn save(&self, app_data_dir: &Path) -> Result<(), ConfigError> {
         fs::create_dir_all(app_data_dir)?;
         let path = Self::config_path(app_data_dir);
-        let tmp_path = app_data_dir.join("config.json.tmp");
-        {
+        let tmp_path = app_data_dir.join(format!("config.json.{}.tmp", uuid::Uuid::new_v4().simple()));
+        let write_res = (|| -> Result<(), ConfigError> {
             let file = File::create(&tmp_path)?;
             let mut writer = BufWriter::new(file);
             serde_json::to_writer_pretty(&mut writer, self)?;
             writer.flush()?;
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
         }
-        fs::rename(&tmp_path, &path)?;
+        if let Err(err) = fs::rename(&tmp_path, &path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
         Ok(())
     }
 }
@@ -373,5 +396,36 @@ mod tests {
         cfg.save(dir.path()).unwrap();
         let loaded = AppConfig::load_or_default(dir.path());
         assert_eq!(loaded.overlay.avatar_size, 420);
+    }
+
+    #[test]
+    fn sanitizes_non_finite_floats_and_blank_identifiers_before_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = AppConfig {
+            theme: "   ".to_string(),
+            active_character_id: "".to_string(),
+            ..Default::default()
+        };
+        cfg.overlay.opacity = f32::NAN;
+        cfg.brain.temperature = f32::INFINITY;
+        cfg.voice.anime_pitch_semitones = f32::NEG_INFINITY;
+        cfg.voice.speed = f32::NAN;
+        cfg.voice.vad_threshold = f32::NAN;
+        cfg.overlay.avatar_size = 333;
+
+        let sanitized = cfg.sanitized();
+        assert_eq!(sanitized.theme, "dark");
+        assert_eq!(sanitized.active_character_id, "peekchan-default");
+        assert!((sanitized.overlay.opacity - 1.0).abs() < f32::EPSILON);
+        assert!((sanitized.brain.temperature - 0.7).abs() < f32::EPSILON);
+        assert!((sanitized.voice.anime_pitch_semitones - 1.5).abs() < f32::EPSILON);
+        assert!((sanitized.voice.speed - 1.05).abs() < f32::EPSILON);
+        assert!((sanitized.voice.vad_threshold - 0.5).abs() < f32::EPSILON);
+
+        // Verify saved JSON parses cleanly back without falling back to defaults
+        sanitized.save(dir.path()).unwrap();
+        let raw = fs::read_to_string(AppConfig::config_path(dir.path())).unwrap();
+        let parsed: AppConfig = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.overlay.avatar_size, 333);
     }
 }
