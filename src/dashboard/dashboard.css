@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../shared/theme.css";
 
 @layer base {
   html,
@@ -7,7 +8,11 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background-color: var(--pc-canvas);
+    color: var(--pc-ink);
+    font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
   }
 
   button,
@@ -18,22 +23,14 @@
   button:disabled {
     cursor: not-allowed;
   }
+
+  ::selection {
+    background-color: var(--pc-accent-soft);
+    color: var(--pc-ink);
+  }
 }
 
-/* Subtle atmospheric background accent for dark and light modes */
-.peekchan-backdrop-dark {
-  background-image:
-    radial-gradient(ellipse 65% 45% at 85% 0%, rgba(56, 189, 248, 0.1), transparent 65%),
-    radial-gradient(ellipse 50% 40% at 15% 100%, rgba(99, 102, 241, 0.08), transparent 65%);
-}
-
-.peekchan-backdrop-light {
-  background-image:
-    radial-gradient(ellipse 65% 45% at 85% 0%, rgba(14, 165, 233, 0.08), transparent 65%),
-    radial-gradient(ellipse 50% 40% at 15% 100%, rgba(99, 102, 241, 0.06), transparent 65%);
-}
-
-/* Subtle custom scrollbars for dashboard panels */
+/* Quiet custom scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -44,10 +41,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: var(--pc-scrollbar);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.5);
+  background: var(--pc-scrollbar-hover);
 }

@@ -202,7 +202,6 @@ export function SttVoiceInputPanel() {
         if (!disposed) setLastTranscript(tr);
       }),
       tauriClient.onSttError(() => {
-        // App.tsx already surfaces global peekchan://stt-error toasts
         if (!disposed) setRecordingTest(false);
       }),
       tauriClient.onShortcutsUpdated((st) => {
@@ -234,17 +233,6 @@ export function SttVoiceInputPanel() {
   }, [clearConfirmDeleteTimer, loadModels, loadMics, pushToast]);
 
   if (!config) return null;
-
-  const isDark = config.theme === "dark";
-  const cardBg = isDark
-    ? "border-slate-800/80 bg-slate-900/60"
-    : "border-slate-200 bg-white";
-  const subCardBg = isDark
-    ? "border-slate-800 bg-slate-950/60"
-    : "border-slate-200 bg-slate-50/80";
-  const inputBg = isDark
-    ? "border-slate-700 bg-slate-950 text-slate-100"
-    : "border-slate-300 bg-slate-50 text-slate-900";
 
   const vadModel = sttModels.find((m) => m.is_vad);
   const asrModels = sttModels.filter((m) => !m.is_vad);
@@ -411,7 +399,7 @@ export function SttVoiceInputPanel() {
     {
       id: "sherpa_onnx",
       title: "Local sherpa-onnx",
-      subtitle: "Zero-Python CPU • SenseVoice / Whisper + Silero VAD",
+      subtitle: "Zero-Python CPU · SenseVoice / Whisper + Silero VAD",
       icon: Cpu,
     },
     {
@@ -435,17 +423,17 @@ export function SttVoiceInputPanel() {
   return (
     <div className="space-y-4">
       {/* Main Voice Input Card */}
-      <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold">Voice Input Engine</h3>
-            <p className="text-xs text-slate-400">
+            <h3 className="text-[13px] font-semibold text-ink">Voice Input Engine</h3>
+            <p className="text-xs text-ink-secondary">
               Local SenseVoice / Whisper speech recognition with Push-to-Talk or Hands-Free VAD.
             </p>
           </div>
           {sttState && sttState.state !== "idle" && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-400/30">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+            <span className="inline-flex items-center gap-1.5 rounded border border-accent-border bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-accent-text">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
               <span>{sttState.detail ?? sttState.state}</span>
             </span>
           )}
@@ -466,19 +454,19 @@ export function SttVoiceInputPanel() {
                     voice: { ...c.voice, stt_engine: opt.id },
                   }))
                 }
-                className={`rounded-xl border p-3 text-left transition ${
+                className={`rounded-lg border p-3 text-left transition ${
                   active
-                    ? "border-sky-500 bg-sky-500/12 ring-1 ring-sky-400/40"
-                    : `${subCardBg} hover:border-slate-600`
+                    ? "border-accent-border bg-accent-soft"
+                    : "border-line bg-surface-subtle hover:border-line-strong"
                 }`}
               >
                 <div className="flex items-center gap-2">
                   <Icon
-                    className={`h-4 w-4 ${active ? "text-sky-400" : "text-slate-400"}`}
+                    className={`h-4 w-4 ${active ? "text-accent-text" : "text-ink-muted"}`}
                   />
-                  <span className="text-xs font-semibold">{opt.title}</span>
+                  <span className="text-xs font-semibold text-ink">{opt.title}</span>
                 </div>
-                <p className="mt-1 text-[11px] leading-snug text-slate-400">
+                <p className="mt-1 text-[11px] leading-snug text-ink-muted">
                   {opt.subtitle}
                 </p>
               </button>
@@ -491,7 +479,7 @@ export function SttVoiceInputPanel() {
             {/* Mode, Microphone, Language & Shortcut Grid */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-400">
+                <span className="text-xs font-medium text-ink-secondary">
                   Interaction Mode
                 </span>
                 <select
@@ -502,19 +490,19 @@ export function SttVoiceInputPanel() {
                       voice: { ...c.voice, stt_mode: e.target.value as SttMode },
                     }))
                   }
-                  className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                  className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
                 >
-                  <option value="push_to_talk">
+                  <option value="push_to_talk" className="bg-surface text-ink">
                     Push-to-Talk (Hold {config.voice.ptt_shortcut} or Mic button)
                   </option>
-                  <option value="hands_free_vad">
+                  <option value="hands_free_vad" className="bg-surface text-ink">
                     Hands-Free Silero VAD (Auto-mutes during TTS)
                   </option>
                 </select>
               </label>
 
               <label className="block space-y-1.5">
-                <span className="text-xs font-medium text-slate-400">
+                <span className="text-xs font-medium text-ink-secondary">
                   Recognition Language Hint
                 </span>
                 <select
@@ -525,10 +513,10 @@ export function SttVoiceInputPanel() {
                       voice: { ...c.voice, stt_language: e.target.value },
                     }))
                   }
-                  className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                  className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
                 >
                   {STT_LANGUAGES.map((l) => (
-                    <option key={l.code} value={l.code}>
+                    <option key={l.code} value={l.code} className="bg-surface text-ink">
                       {l.label}
                     </option>
                   ))}
@@ -538,13 +526,13 @@ export function SttVoiceInputPanel() {
               {/* Microphone Device Picker */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-slate-400">
+                  <span className="text-xs font-medium text-ink-secondary">
                     Microphone Device ({mics.length} detected)
                   </span>
                   <button
                     type="button"
                     onClick={() => void loadMics()}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:underline"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-accent-text hover:underline"
                   >
                     <RefreshCw
                       className={`h-3 w-3 ${refreshingMics ? "animate-spin" : ""}`}
@@ -563,11 +551,13 @@ export function SttVoiceInputPanel() {
                       },
                     }))
                   }
-                  className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                  className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
                 >
-                  <option value="">System Default Microphone</option>
+                  <option value="" className="bg-surface text-ink">
+                    System Default Microphone
+                  </option>
                   {mics.map((m) => (
-                    <option key={m.name} value={m.name}>
+                    <option key={m.name} value={m.name} className="bg-surface text-ink">
                       {m.name}
                       {m.is_default ? " (Default)" : ""}
                     </option>
@@ -578,7 +568,7 @@ export function SttVoiceInputPanel() {
               {/* Push-to-Talk Global Shortcut */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-ink-secondary">
                     <Keyboard className="h-3.5 w-3.5" />
                     <span>Push-to-Talk Global Shortcut</span>
                   </span>
@@ -586,8 +576,8 @@ export function SttVoiceInputPanel() {
                     <span
                       className={`text-[10px] font-semibold ${
                         shortcutStatus.ptt_registered
-                          ? "text-emerald-400"
-                          : "text-amber-400"
+                          ? "text-ok-text"
+                          : "text-warn-text"
                       }`}
                     >
                       {shortcutStatus.ptt_registered
@@ -602,22 +592,21 @@ export function SttVoiceInputPanel() {
                     value={config.voice.ptt_shortcut}
                     onChange={(e) => {
                       const shortcut = e.target.value;
-                      patchConfigDebounced((c) => ({
-                        ...c,
-                        voice: { ...c.voice, ptt_shortcut: shortcut },
-                      }), 350);
+                      patchConfigDebounced(
+                        (c) => ({
+                          ...c,
+                          voice: { ...c.voice, ptt_shortcut: shortcut },
+                        }),
+                        350,
+                      );
                     }}
                     placeholder="Alt+V or F8"
-                    className={`flex-1 rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                    className="flex-1 rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-accent"
                   />
                   <button
                     type="button"
                     onClick={() => void handleReregisterShortcuts()}
-                    className={`rounded-xl px-3 py-2 text-xs font-semibold ring-1 transition ${
-                      isDark
-                        ? "bg-sky-500/20 text-sky-300 ring-sky-400/30 hover:bg-sky-500/30"
-                        : "bg-sky-100 text-sky-700 ring-sky-300 hover:bg-sky-200/70"
-                    }`}
+                    className="rounded-lg border border-accent-border bg-accent-soft px-3 py-2 text-xs font-medium text-accent-text transition hover:bg-accent hover:text-accent-fg"
                   >
                     Apply
                   </button>
@@ -633,12 +622,10 @@ export function SttVoiceInputPanel() {
                           voice: { ...c.voice, ptt_shortcut: preset },
                         }))
                       }
-                      className={`rounded-md px-2 py-0.5 font-mono text-[10px] transition ${
+                      className={`rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
                         config.voice.ptt_shortcut === preset
-                          ? "bg-sky-500 text-white"
-                          : isDark
-                            ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                            : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                          ? "border-accent-border bg-accent-soft text-accent-text"
+                          : "border-line bg-surface-subtle text-ink-muted hover:text-ink"
                       }`}
                     >
                       {preset}
@@ -649,24 +636,20 @@ export function SttVoiceInputPanel() {
             </div>
 
             {/* Live Microphone Test & Speech Recognition Test Bar */}
-            <div className={`space-y-3 rounded-xl border p-4 ${subCardBg}`}>
+            <div className="space-y-3 rounded-lg border border-line bg-surface-subtle p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold">
-                  <Activity className="h-4 w-4 text-sky-400" />
-                  <span>Microphone Level & Speech Recognition Test</span>
+                <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+                  <Activity className="h-4 w-4 text-ink-muted" />
+                  <span>Microphone Level &amp; Speech Recognition Test</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void handleToggleMicTest()}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                       micTesting
-                        ? isDark
-                          ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/40"
-                          : "bg-amber-100 text-amber-800 ring-1 ring-amber-300"
-                        : isDark
-                          ? "bg-slate-800 text-slate-200 hover:bg-slate-700"
-                          : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                        ? "border-warn-border bg-warn-soft text-warn-text"
+                        : "border-line-strong bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink"
                     }`}
                   >
                     <Waves className="h-3.5 w-3.5" />
@@ -677,10 +660,10 @@ export function SttVoiceInputPanel() {
                     type="button"
                     disabled={isTranscribing}
                     onClick={() => void handleToggleRecordTest()}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white transition disabled:opacity-50 ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-accent-fg transition disabled:opacity-50 ${
                       recordingTest
-                        ? "bg-rose-500 shadow-lg shadow-rose-500/30 hover:bg-rose-400"
-                        : "bg-gradient-to-r from-sky-500 to-indigo-500 shadow-md shadow-sky-500/20 hover:brightness-110"
+                        ? "bg-danger hover:brightness-110"
+                        : "bg-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] hover:bg-accent-hover"
                     }`}
                   >
                     {isTranscribing ? (
@@ -701,29 +684,19 @@ export function SttVoiceInputPanel() {
                 </div>
               </div>
 
-              {/* Live RMS Meter (isolated component so 20 Hz updates never re-render this panel) */}
+              {/* Live RMS Meter */}
               <MicLevelMeter
                 resetKey={`${micTesting}-${recordingTest}-${sttState?.state ?? "idle"}`}
               />
 
               {lastTranscript && (
-                <div
-                  className={`rounded-xl border p-3 text-xs ${
-                    isDark
-                      ? "border-emerald-500/25 bg-emerald-500/10"
-                      : "border-emerald-300 bg-emerald-50"
-                  }`}
-                >
-                  <div
-                    className={`flex flex-wrap items-center justify-between gap-1 text-[11px] ${
-                      isDark ? "text-emerald-300" : "text-emerald-700"
-                    }`}
-                  >
+                <div className="rounded-lg border border-ok-border bg-ok-soft p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-ok-text">
                     <span className="inline-flex items-center gap-1 font-semibold">
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       <span>
                         {lastTranscript.engine}
-                        {lastTranscript.language ? ` • ${lastTranscript.language}` : ""}
+                        {lastTranscript.language ? ` · ${lastTranscript.language}` : ""}
                       </span>
                     </span>
                     <span className="font-mono opacity-85">
@@ -731,51 +704,45 @@ export function SttVoiceInputPanel() {
                       {(lastTranscript.duration_ms / 1000).toFixed(1)}s audio
                     </span>
                   </div>
-                  <p
-                    className={`mt-1.5 text-sm font-medium ${
-                      isDark ? "text-slate-100" : "text-slate-900"
-                    }`}
-                  >
+                  <p className="mt-1.5 text-[13px] font-medium text-ink">
                     {lastTranscript.text || "(No speech detected)"}
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Silero VAD Sensitivity & Echo Suppression Settings (collapsible in PTT mode) */}
-            <div className={`rounded-xl border ${subCardBg}`}>
+            {/* Silero VAD Sensitivity & Echo Suppression Settings */}
+            <div className="rounded-lg border border-line bg-surface-subtle">
               <button
                 type="button"
                 onClick={() => setShowVadTuning((v) => !v)}
-                className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left"
+                className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-surface-hover/40"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <Radio className="h-4 w-4 shrink-0 text-emerald-400" />
-                  <span className="text-xs font-semibold">Silero VAD &amp; Echo Suppression</span>
-                  <span className="truncate text-[11px] text-slate-400">
-                    {vadModel?.installed ? "Ready" : "Not downloaded"} &bull; Threshold{" "}
-                    {config.voice.vad_threshold.toFixed(2)} &bull; {config.voice.vad_min_silence_ms}
-                    ms silence
+                  <Radio className="h-4 w-4 shrink-0 text-ok-text" />
+                  <span className="text-xs font-semibold text-ink">
+                    Silero VAD &amp; Echo Suppression
+                  </span>
+                  <span className="truncate text-[11px] text-ink-muted">
+                    {vadModel?.installed ? "Ready" : "Not downloaded"} &middot; Threshold{" "}
+                    {config.voice.vad_threshold.toFixed(2)} &middot;{" "}
+                    {config.voice.vad_min_silence_ms}ms silence
                   </span>
                 </div>
                 {vadExpanded ? (
-                  <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                  <ChevronUp className="h-4 w-4 shrink-0 text-ink-muted" />
                 ) : (
-                  <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                  <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted" />
                 )}
               </button>
 
               {vadExpanded && (
-                <div
-                  className={`space-y-3 border-t p-4 ${
-                    isDark ? "border-slate-800/80" : "border-slate-200"
-                  }`}
-                >
+                <div className="space-y-3 border-t border-line p-4">
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div>
                       <div className="flex items-center justify-between text-xs font-medium">
-                        <span className="text-slate-400">VAD Speech Threshold</span>
-                        <span className="font-mono text-sky-400">
+                        <span className="text-ink-secondary">VAD Speech Threshold</span>
+                        <span className="font-mono text-ink">
                           {config.voice.vad_threshold.toFixed(2)}
                         </span>
                       </div>
@@ -792,17 +759,17 @@ export function SttVoiceInputPanel() {
                             voice: { ...c.voice, vad_threshold: threshold },
                           }));
                         }}
-                        className="mt-2 w-full accent-sky-500"
+                        className="pc-range mt-2.5 w-full"
                       />
-                      <p className="mt-0.5 text-[10px] text-slate-500">
+                      <p className="mt-1 text-[10px] text-ink-muted">
                         Lower = more sensitive. Higher = stricter noise rejection.
                       </p>
                     </div>
 
                     <div>
                       <div className="flex items-center justify-between text-xs font-medium">
-                        <span className="text-slate-400">End-of-Speech Silence</span>
-                        <span className="font-mono text-sky-400">
+                        <span className="text-ink-secondary">End-of-Speech Silence</span>
+                        <span className="font-mono text-ink">
                           {config.voice.vad_min_silence_ms} ms
                         </span>
                       </div>
@@ -822,20 +789,16 @@ export function SttVoiceInputPanel() {
                             },
                           }));
                         }}
-                        className="mt-2 w-full accent-sky-500"
+                        className="pc-range mt-2.5 w-full"
                       />
-                      <p className="mt-0.5 text-[10px] text-slate-500">
+                      <p className="mt-1 text-[10px] text-ink-muted">
                         Pause duration before sending your spoken message.
                       </p>
                     </div>
                   </div>
 
                   {config.voice.stt_mode === "hands_free_vad" && (
-                    <label
-                      className={`inline-flex cursor-pointer items-center gap-2.5 text-xs ${
-                        isDark ? "text-slate-300" : "text-slate-700"
-                      }`}
-                    >
+                    <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs text-ink-secondary">
                       <input
                         type="checkbox"
                         checked={config.voice.vad_enabled}
@@ -845,7 +808,7 @@ export function SttVoiceInputPanel() {
                             voice: { ...c.voice, vad_enabled: e.target.checked },
                           }))
                         }
-                        className="h-4 w-4 rounded accent-sky-500"
+                        className="h-4 w-4 rounded accent-accent"
                       />
                       <span>
                         Auto-start Hands-Free Silero VAD when launching PeekChan overlay
@@ -861,22 +824,22 @@ export function SttVoiceInputPanel() {
 
       {/* OpenAI-Compatible External STT Fallback */}
       {config.voice.stt_engine === "openai_compat" && (
-        <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+        <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
           <div>
-            <h3 className="text-sm font-semibold">
+            <h3 className="text-[13px] font-semibold text-ink">
               OpenAI-Compatible HTTP STT{" "}
-              <code className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-xs text-sky-500">
+              <code className="rounded border border-line bg-surface-subtle px-1.5 py-0.5 font-mono text-xs text-accent-text">
                 /v1/audio/transcriptions
               </code>
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-ink-secondary">
               Works with OpenAI Whisper API, Groq Whisper, Faster-Whisper-Server, or LocalAI.
             </p>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <label className="block space-y-1.5 sm:col-span-2">
-              <span className="text-xs font-medium text-slate-400">
+              <span className="text-xs font-medium text-ink-secondary">
                 Transcription Endpoint URL
               </span>
               <input
@@ -890,12 +853,12 @@ export function SttVoiceInputPanel() {
                   }));
                 }}
                 placeholder="https://api.openai.com/v1/audio/transcriptions"
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-400">Model</span>
+              <span className="text-xs font-medium text-ink-secondary">Model</span>
               <input
                 type="text"
                 value={config.voice.http_stt_model}
@@ -907,23 +870,19 @@ export function SttVoiceInputPanel() {
                   }));
                 }}
                 placeholder="whisper-1"
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
               />
             </label>
           </div>
 
-          <div className={`space-y-2 rounded-xl border p-3.5 ${subCardBg}`}>
+          <div className="space-y-2 rounded-lg border border-line bg-surface-subtle p-3.5">
             <div className="flex items-center justify-between">
-              <span
-                className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                  isDark ? "text-slate-300" : "text-slate-700"
-                }`}
-              >
-                <KeyRound className="h-3.5 w-3.5 text-sky-400" />
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary">
+                <KeyRound className="h-3.5 w-3.5 text-ink-muted" />
                 <span>HTTP STT API Key (Stored in OS Keychain)</span>
               </span>
               {httpKeyStatus?.has_key && (
-                <span className="font-mono text-[11px] text-emerald-400">
+                <span className="font-mono text-[11px] text-ok-text">
                   {httpKeyStatus.masked_preview} ({httpKeyStatus.storage_backend})
                 </span>
               )}
@@ -944,13 +903,13 @@ export function SttVoiceInputPanel() {
                     ? "Enter new key to replace saved key..."
                     : "sk-..."
                 }
-                className={`flex-1 rounded-xl border px-3 py-1.5 text-xs outline-none focus:border-sky-500 ${inputBg}`}
+                className="flex-1 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs text-ink outline-none focus:border-accent"
               />
               <button
                 type="button"
                 disabled={savingHttpKey || !httpKeyDraft.trim()}
                 onClick={() => void handleSaveHttpKey()}
-                className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition hover:bg-accent-hover disabled:opacity-50"
               >
                 Save Key
               </button>
@@ -958,7 +917,7 @@ export function SttVoiceInputPanel() {
                 <button
                   type="button"
                   onClick={() => void handleDeleteHttpKey()}
-                  className="rounded-xl border border-slate-700 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/15"
+                  className="rounded-lg border border-danger-border bg-danger-soft px-3 py-1.5 text-xs font-medium text-danger-text transition hover:bg-danger hover:text-accent-fg"
                 >
                   Clear
                 </button>
@@ -970,22 +929,20 @@ export function SttVoiceInputPanel() {
 
       {/* Local STT & Silero VAD Model Manager */}
       {config.voice.stt_engine !== "disabled" && (
-        <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+        <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold">Local STT &amp; VAD Models</h3>
-              <p className="text-xs text-slate-400">
+              <h3 className="text-[13px] font-semibold text-ink">
+                Local STT &amp; VAD Models
+              </h3>
+              <p className="text-xs text-ink-secondary">
                 Downloaded on-demand with SHA-256 verification.
               </p>
             </div>
             <button
               type="button"
               onClick={() => void handleImportCustomAsr()}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                isDark
-                  ? "border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
-                  : "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100"
-              }`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-subtle px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
             >
               <FolderPlus className="h-3.5 w-3.5" />
               <span>Import ASR Folder</span>
@@ -1005,20 +962,22 @@ export function SttVoiceInputPanel() {
               return (
                 <div
                   key={model.id}
-                  className={`rounded-xl border p-3.5 transition ${
+                  className={`rounded-lg border p-3.5 transition ${
                     isActive
-                      ? "border-sky-500/50 bg-sky-500/8"
+                      ? "border-accent-border bg-accent-soft/50"
                       : model.is_vad && model.installed
-                        ? "border-emerald-500/30 bg-emerald-500/5"
-                        : subCardBg
+                        ? "border-ok-border bg-ok-soft/40"
+                        : "border-line bg-surface-subtle"
                   }`}
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold">{model.name}</span>
+                        <span className="text-[13px] font-semibold text-ink">
+                          {model.name}
+                        </span>
                         {isActive && (
-                          <span className="rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
+                          <span className="rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent-text">
                             Active
                           </span>
                         )}
@@ -1029,22 +988,22 @@ export function SttVoiceInputPanel() {
                                 ? `Installed & verified (SHA-256: ${model.verified_sha256})`
                                 : "Installed locally"
                             }
-                            className="inline-flex items-center text-emerald-400"
+                            className="inline-flex items-center text-ok-text"
                           >
                             <ShieldCheck className="h-3.5 w-3.5" />
                           </span>
                         )}
                       </div>
 
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-ink-muted">
                         <span className="uppercase">{model.is_vad ? "VAD" : model.family}</span>{" "}
-                        &bull; ~{model.size_mb} MB &bull; {model.license_name}
+                        &middot; ~{model.size_mb} MB &middot; {model.license_name}
                         {model.languages.length > 0 && (
-                          <> &bull; {model.languages.join(", ")}</>
+                          <> &middot; {model.languages.join(", ")}</>
                         )}
                       </p>
 
-                      <p className="text-xs text-slate-400/90">{model.description}</p>
+                      <p className="text-xs text-ink-secondary">{model.description}</p>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
@@ -1052,7 +1011,7 @@ export function SttVoiceInputPanel() {
                         <button
                           type="button"
                           onClick={() => void handleCancelDownload(model.id)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/30"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-danger-border bg-danger-soft px-3 py-1.5 text-xs font-medium text-danger-text transition hover:bg-danger hover:text-accent-fg"
                         >
                           <X className="h-3.5 w-3.5" />
                           <span>Cancel</span>
@@ -1072,7 +1031,7 @@ export function SttVoiceInputPanel() {
                                   },
                                 }))
                               }
-                              className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+                              className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition hover:bg-accent-hover"
                             >
                               Use Model
                             </button>
@@ -1080,16 +1039,14 @@ export function SttVoiceInputPanel() {
                           <button
                             type="button"
                             onClick={() => void handleDeleteModel(model)}
-                            className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-xs font-medium transition ${
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
                               confirmDeleteModelId === model.id
-                                ? "border-rose-500 bg-rose-500 text-white"
-                                : isDark
-                                  ? "border-slate-700 text-slate-400 hover:border-rose-500/50 hover:text-rose-400"
-                                  : "border-slate-300 text-slate-500 hover:border-rose-400 hover:text-rose-600"
+                                ? "border-danger bg-danger text-accent-fg"
+                                : "border-line-strong bg-surface text-ink-muted hover:border-danger-border hover:text-danger-text"
                             }`}
                             title="Delete model from disk"
                           >
-                            <Trash2 className="h-4 w-4" />
+                            <Trash2 className="h-3.5 w-3.5" />
                             {confirmDeleteModelId === model.id && <span>Delete?</span>}
                           </button>
                         </>
@@ -1097,11 +1054,7 @@ export function SttVoiceInputPanel() {
                         <button
                           type="button"
                           onClick={() => handleRequestDownloadModel(model)}
-                          className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ring-1 transition ${
-                            isDark
-                              ? "bg-sky-500/20 text-sky-300 ring-sky-400/30 hover:bg-sky-500/30"
-                              : "bg-sky-100 text-sky-700 ring-sky-300 hover:bg-sky-200/70"
-                          }`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent-text transition hover:bg-accent hover:text-accent-fg"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>Download</span>
@@ -1112,16 +1065,16 @@ export function SttVoiceInputPanel() {
 
                   {isBusy && progress && (
                     <div className="mt-3 space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-slate-300">
+                      <div className="flex items-center justify-between text-[11px] text-ink-secondary">
                         <span>{progress.message}</span>
-                        <span className="font-mono text-sky-400">
+                        <span className="font-mono text-ink">
                           {progress.percent.toFixed(0)}%{" "}
                           {formatSpeed(progress.speed_bps)}
                         </span>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-sky-500 to-indigo-400 transition-all duration-200"
+                          className="h-full rounded-full bg-accent transition-all duration-200"
                           style={{
                             width: `${Math.min(100, Math.max(4, progress.percent))}%`,
                           }}
@@ -1131,7 +1084,7 @@ export function SttVoiceInputPanel() {
                   )}
 
                   {progress?.status === "error" && (
-                    <p className="mt-2 text-xs text-rose-400">{progress.message}</p>
+                    <p className="mt-2 text-xs text-danger-text">{progress.message}</p>
                   )}
                 </div>
               );
@@ -1143,7 +1096,7 @@ export function SttVoiceInputPanel() {
       {licenseModalModel &&
         createPortal(
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
             onClick={() => setLicenseModalModel(null)}
           >
             <div
@@ -1151,33 +1104,23 @@ export function SttVoiceInputPanel() {
               aria-modal="true"
               aria-labelledby="stt-license-modal-title"
               onClick={(e) => e.stopPropagation()}
-              className={`w-full max-w-md space-y-4 rounded-2xl border p-5 shadow-2xl ${
-                isDark
-                  ? "border-slate-700 bg-slate-900 text-slate-100"
-                  : "border-slate-200 bg-white text-slate-900"
-              }`}
+              className="w-full max-w-md space-y-4 rounded-xl border border-line-strong bg-surface p-5 text-ink shadow-xl"
             >
               <div className="flex items-start gap-3">
-                <div className="rounded-xl bg-amber-500/15 p-2 text-amber-400">
-                  <AlertTriangle className="h-5 w-5" />
+                <div className="rounded-lg border border-warn-border bg-warn-soft p-2 text-warn-text">
+                  <AlertTriangle className="h-4 w-4" />
                 </div>
                 <div>
-                  <h4 id="stt-license-modal-title" className="text-sm font-bold">
+                  <h4 id="stt-license-modal-title" className="text-sm font-semibold text-ink">
                     Upstream License Notice ({licenseModalModel.license_name})
                   </h4>
-                  <p className="mt-1 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-ink-muted">
                     {licenseModalModel.name} (~{licenseModalModel.size_mb} MB)
                   </p>
                 </div>
               </div>
 
-              <div
-                className={`rounded-xl border p-3 text-xs leading-relaxed ${
-                  isDark
-                    ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
-                    : "border-amber-300 bg-amber-50 text-amber-900"
-                }`}
-              >
+              <div className="rounded-lg border border-warn-border bg-warn-soft p-3 text-xs leading-relaxed text-ink">
                 {licenseModalModel.license_notice}
               </div>
 
@@ -1185,11 +1128,7 @@ export function SttVoiceInputPanel() {
                 <button
                   type="button"
                   onClick={() => setLicenseModalModel(null)}
-                  className={`rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
-                    isDark
-                      ? "border-slate-700 text-slate-300 hover:bg-slate-800"
-                      : "border-slate-300 text-slate-700 hover:bg-slate-100"
-                  }`}
+                  className="rounded-lg border border-line-strong bg-surface-subtle px-3.5 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
                 >
                   Cancel
                 </button>
@@ -1200,7 +1139,7 @@ export function SttVoiceInputPanel() {
                     setLicenseModalModel(null);
                     void beginDownloadModel(chosen);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-1.5 text-xs font-medium text-accent-fg transition hover:bg-accent-hover"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Accept &amp; Download</span>
@@ -1229,7 +1168,7 @@ const MicLevelMeter = memo(function MicLevelMeter({
   useEffect(() => {
     if (barRef.current) {
       barRef.current.style.width = "0%";
-      barRef.current.className = "h-full rounded-full transition-all duration-75 bg-sky-400";
+      barRef.current.className = "h-full rounded-full transition-all duration-75 bg-accent";
     }
     if (labelRef.current) {
       labelRef.current.textContent = "0%";
@@ -1248,7 +1187,7 @@ const MicLevelMeter = memo(function MicLevelMeter({
         if (barRef.current) {
           barRef.current.style.width = `${pct}%`;
           const color =
-            lvl > 0.75 ? "bg-rose-400" : lvl > 0.25 ? "bg-emerald-400" : "bg-sky-400";
+            lvl > 0.75 ? "bg-danger" : lvl > 0.25 ? "bg-ok" : "bg-accent";
           barRef.current.className = `h-full rounded-full transition-all duration-75 ${color}`;
         }
       })
@@ -1269,16 +1208,16 @@ const MicLevelMeter = memo(function MicLevelMeter({
 
   return (
     <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11px] text-slate-400">
+      <div className="flex items-center justify-between text-[11px] text-ink-muted">
         <span>Input Level (16 kHz Mono)</span>
         <span ref={labelRef} className="font-mono">
           0%
         </span>
       </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
         <div
           ref={barRef}
-          className="h-full rounded-full bg-sky-400 transition-all duration-75"
+          className="h-full rounded-full bg-accent transition-all duration-75"
           style={{ width: "0%" }}
         />
       </div>

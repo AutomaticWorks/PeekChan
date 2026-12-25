@@ -39,13 +39,6 @@ export function PersonaSettings() {
     })),
   );
   if (!config) return null;
-  const isDark = config.theme === "dark";
-  const cardBg = isDark
-    ? "border-slate-800/80 bg-slate-900/60"
-    : "border-slate-200 bg-white";
-  const inputBg = isDark
-    ? "border-slate-700 bg-slate-950 text-slate-100"
-    : "border-slate-300 bg-slate-50 text-slate-900";
 
   const handleResetDefault = async () => {
     const def = await tauriClient.getDefaultSystemPrompt();
@@ -66,21 +59,18 @@ export function PersonaSettings() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Personality</h2>
-          <p className="text-sm text-slate-400">
+          <h2 className="text-lg font-semibold tracking-tight text-ink">Personality</h2>
+          <p className="text-[13px] text-ink-secondary">
             Choose a preset or customize PeekChan&apos;s system prompt and language.
           </p>
         </div>
 
         <button
+          type="button"
           onClick={handleResetDefault}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium ${
-            isDark
-              ? "border-slate-700 bg-slate-900 hover:bg-slate-800"
-              : "border-slate-300 bg-white hover:bg-slate-100"
-          }`}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           <span>Reset to Default</span>
@@ -88,26 +78,28 @@ export function PersonaSettings() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {PRESETS.map((p) => (
-          <button
-            key={p.id}
-            onClick={() => void applyPreset(p.id, p.prompt)}
-            className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-              config.persona.preset_id === p.id
-                ? "border-sky-500 bg-sky-500/15 text-sky-400"
-                : isDark
-                  ? "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
-                  : "border-slate-200 bg-white text-slate-700"
-            }`}
-          >
-            {p.name}
-          </button>
-        ))}
+        {PRESETS.map((p) => {
+          const selected = config.persona.preset_id === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => void applyPreset(p.id, p.prompt)}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                selected
+                  ? "border-accent-border bg-accent-soft text-accent-text"
+                  : "border-line bg-surface text-ink-secondary hover:border-line-strong hover:text-ink"
+              }`}
+            >
+              {p.name}
+            </button>
+          );
+        })}
       </div>
 
-      <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
         <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-slate-400">Language Preference</span>
+          <span className="text-xs font-medium text-ink-secondary">Language Preference</span>
           <select
             value={config.persona.language_preference}
             onChange={(e) =>
@@ -116,18 +108,28 @@ export function PersonaSettings() {
                 persona: { ...c.persona, language_preference: e.target.value },
               }))
             }
-            className={`w-full max-w-xs rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+            className="w-full max-w-xs rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
           >
-            <option value="auto">Auto-match user language (Default)</option>
-            <option value="en">English</option>
-            <option value="ja">Japanese (日本語)</option>
-            <option value="zh">Chinese (中文)</option>
-            <option value="vi">Vietnamese (Tiếng Việt)</option>
+            <option value="auto" className="bg-surface text-ink">
+              Auto-match user language (Default)
+            </option>
+            <option value="en" className="bg-surface text-ink">
+              English
+            </option>
+            <option value="ja" className="bg-surface text-ink">
+              Japanese (日本語)
+            </option>
+            <option value="zh" className="bg-surface text-ink">
+              Chinese (中文)
+            </option>
+            <option value="vi" className="bg-surface text-ink">
+              Vietnamese (Tiếng Việt)
+            </option>
           </select>
         </label>
 
         <label className="block space-y-1.5">
-          <span className="text-xs font-medium text-slate-400">System Prompt</span>
+          <span className="text-xs font-medium text-ink-secondary">System Prompt</span>
           <textarea
             rows={10}
             value={config.persona.system_prompt}
@@ -142,7 +144,7 @@ export function PersonaSettings() {
                 },
               }));
             }}
-            className={`w-full rounded-xl border p-3.5 text-sm leading-relaxed outline-none focus:border-sky-500 ${inputBg}`}
+            className="w-full rounded-lg border border-line-strong bg-surface-subtle p-3.5 text-[13px] leading-relaxed text-ink outline-none focus:border-accent"
           />
         </label>
       </div>

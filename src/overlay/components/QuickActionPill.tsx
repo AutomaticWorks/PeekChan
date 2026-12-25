@@ -74,10 +74,10 @@ export const QuickActionPill = memo(function QuickActionPill({
 
   const talkActive = listening || vadActive;
   const talkActiveClass = listening
-    ? "bg-rose-500 text-white animate-pulse"
+    ? "bg-danger text-accent-fg animate-pulse"
     : echoMuted
-      ? "bg-amber-500/80 text-white"
-      : "bg-emerald-500 text-white";
+      ? "bg-warn text-accent-fg"
+      : "bg-ok text-accent-fg";
 
   const handleTalkPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 || !e.isPrimary) return;
@@ -131,11 +131,11 @@ export const QuickActionPill = memo(function QuickActionPill({
     <motion.div
       role="toolbar"
       aria-label="PeekChan quick actions"
-      initial={{ opacity: 0, scale: 0.88, y: 8 }}
+      initial={{ opacity: 0, scale: 0.92, y: 6 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.9, y: 6 }}
-      transition={{ type: "spring", stiffness: 450, damping: 28 }}
-      className="flex items-center gap-1 rounded-full border border-sky-400/30 bg-slate-900/90 p-1.5 shadow-2xl shadow-slate-950/60 backdrop-blur-xl"
+      exit={{ opacity: 0, scale: 0.94, y: 4 }}
+      transition={{ type: "spring", stiffness: 450, damping: 30 }}
+      className="pc-overlay-card flex items-center gap-1 rounded-full p-1"
     >
       <PillButton
         active={chatOpen}
@@ -158,10 +158,10 @@ export const QuickActionPill = memo(function QuickActionPill({
         onKeyDown={handleTalkKeyDown}
         onKeyUp={handleTalkKeyUp}
         onBlur={handleTalkBlur}
-        className={`flex h-8 w-8 items-center justify-center rounded-full transition active:scale-90 ${
+        className={`flex h-8 w-8 items-center justify-center rounded-full transition active:scale-95 ${
           talkActive
             ? talkActiveClass
-            : "text-slate-200 hover:bg-slate-800 hover:text-sky-300"
+            : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
         }`}
       >
         <Mic className="h-3.5 w-3.5" />
@@ -170,7 +170,7 @@ export const QuickActionPill = memo(function QuickActionPill({
       <PillButton
         active={mode === "computer_use"}
         toggle
-        activeClass="bg-indigo-500 text-white"
+        activeClass="bg-agent text-accent-fg"
         label={mode === "computer_use" ? "Mode: Computer Use" : "Mode: Chat-Only"}
         onClick={onToggleMode}
       >
@@ -180,14 +180,14 @@ export const QuickActionPill = memo(function QuickActionPill({
       <PillButton
         active={muted}
         toggle
-        activeClass="bg-amber-500/80 text-white"
+        activeClass="bg-warn text-accent-fg"
         label={muted ? "Unmute Voice" : "Mute Voice"}
         onClick={onToggleMute}
       >
         {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
       </PillButton>
 
-      <div className="mx-0.5 h-4 w-px bg-slate-700/80" />
+      <div className="mx-0.5 h-4 w-px bg-line-strong" />
 
       <PillButton
         active={false}
@@ -203,7 +203,7 @@ export const QuickActionPill = memo(function QuickActionPill({
 function PillButton({
   active,
   toggle = false,
-  activeClass = "bg-sky-500 text-white",
+  activeClass = "bg-accent text-accent-fg",
   label,
   onClick,
   children,
@@ -225,10 +225,10 @@ function PillButton({
         e.stopPropagation();
         onClick();
       }}
-      className={`flex h-8 w-8 items-center justify-center rounded-full transition active:scale-90 ${
+      className={`flex h-8 w-8 items-center justify-center rounded-full transition active:scale-95 ${
         active
           ? activeClass
-          : "text-slate-200 hover:bg-slate-800 hover:text-sky-300"
+          : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
       }`}
     >
       {children}

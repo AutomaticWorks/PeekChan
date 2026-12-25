@@ -66,8 +66,6 @@ export const SpeechBubble = memo(function SpeechBubble({
     onHoverChangeRef.current = onHoverChange;
   }, [onHoverChange]);
 
-  // Reset hover state and pending copy timer on unmount so dismissing the bubble
-  // while hovered never leaves OverlayApp's auto-fade paused indefinitely.
   useEffect(() => {
     return () => {
       onHoverChangeRef.current?.(false);
@@ -91,7 +89,6 @@ export const SpeechBubble = memo(function SpeechBubble({
     }
   }, [streaming]);
 
-  // Auto-scroll smoothly as streaming tokens arrive unless the user scrolled up to read
   useEffect(() => {
     if (streaming && stickToBottomRef.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -125,26 +122,26 @@ export const SpeechBubble = memo(function SpeechBubble({
 
   const riskBadgeClass =
     pendingConfirmation?.risk_level === "critical"
-      ? "bg-rose-500/20 text-rose-300 ring-rose-400/35"
+      ? "border-danger-border bg-danger-soft text-danger-text"
       : pendingConfirmation?.risk_level === "destructive"
-        ? "bg-amber-500/20 text-amber-300 ring-amber-400/35"
-        : "bg-sky-500/20 text-sky-300 ring-sky-400/35";
+        ? "border-warn-border bg-warn-soft text-warn-text"
+        : "border-accent-border bg-accent-soft text-accent-text";
 
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.9, y: verticalSide === "above" ? 8 : -8 }}
+      initial={{ opacity: 0, scale: 0.94, y: verticalSide === "above" ? 6 : -6 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.92, y: verticalSide === "above" ? 6 : -6 }}
-      transition={{ type: "spring", stiffness: 420, damping: 28 }}
+      exit={{ opacity: 0, scale: 0.95, y: verticalSide === "above" ? 4 : -4 }}
+      transition={{ type: "spring", stiffness: 420, damping: 30 }}
       onMouseEnter={() => onHoverChange?.(true)}
       onMouseLeave={() => onHoverChange?.(false)}
       className={`flex max-w-[340px] flex-col gap-1.5 ${tailAlign}`}
     >
       {statusPill && (
         <div
-          className={`inline-flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-slate-900/92 px-3 py-1 text-[11px] font-medium text-sky-300 shadow-lg backdrop-blur-md ${tailAlign}`}
+          className={`pc-overlay-card inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium text-ink-secondary ${tailAlign}`}
         >
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
           <span>{statusPill}</span>
           {streaming && onAbort && (
             <button
@@ -152,7 +149,7 @@ export const SpeechBubble = memo(function SpeechBubble({
               onClick={onAbort}
               title="Stop generating / abort task"
               aria-label="Stop generating or abort task"
-              className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-rose-500/20 text-rose-300 hover:bg-rose-500/35"
+              className="ml-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-danger-soft text-danger-text transition hover:bg-danger hover:text-accent-fg"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
             </button>
@@ -165,25 +162,23 @@ export const SpeechBubble = memo(function SpeechBubble({
         <div
           role="alertdialog"
           aria-label={pendingConfirmation.title}
-          className={`rounded-2xl border p-3 text-xs shadow-2xl shadow-slate-950/70 backdrop-blur-xl ${
-            pendingConfirmation.is_mouse_grab
-              ? "border-amber-400/50 bg-slate-950/96 text-amber-50"
-              : pendingConfirmation.risk_level === "critical"
-                ? "border-rose-400/50 bg-slate-950/96 text-rose-50"
-                : "border-amber-400/40 bg-slate-950/95 text-slate-100"
+          className={`pc-overlay-card-strong rounded-xl border-l-[3px] p-3 text-xs text-ink ${
+            pendingConfirmation.risk_level === "critical"
+              ? "border-l-danger"
+              : "border-l-warn"
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 font-semibold">
+            <div className="flex items-center gap-1.5 font-semibold text-ink">
               {pendingConfirmation.is_mouse_grab ? (
-                <Hand className="h-3.5 w-3.5 text-amber-400" />
+                <Hand className="h-3.5 w-3.5 text-warn-text" />
               ) : (
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+                <ShieldAlert className="h-3.5 w-3.5 text-warn-text" />
               )}
               <span>{pendingConfirmation.title}</span>
             </div>
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ring-1 ${riskBadgeClass}`}
+              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase ${riskBadgeClass}`}
             >
               {pendingConfirmation.is_mouse_grab
                 ? "paused"
@@ -191,12 +186,12 @@ export const SpeechBubble = memo(function SpeechBubble({
             </span>
           </div>
 
-          <p className="mt-1.5 text-[12px] leading-snug text-slate-300">
+          <p className="mt-1.5 text-[12px] leading-snug text-ink-secondary">
             {pendingConfirmation.description}
           </p>
 
           {pendingConfirmation.detail && (
-            <div className="mt-2 max-h-16 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-1.5 font-mono text-[11px] break-all text-sky-200">
+            <div className="mt-2 max-h-16 overflow-y-auto rounded-md border border-line bg-surface-subtle px-2 py-1.5 font-mono text-[11px] break-all text-ink">
               {pendingConfirmation.detail}
             </div>
           )}
@@ -207,7 +202,7 @@ export const SpeechBubble = memo(function SpeechBubble({
               onClick={() =>
                 onConfirmDecision(pendingConfirmation.id, "allow_once")
               }
-              className="flex-1 rounded-xl bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/40 transition hover:bg-emerald-500/30"
+              className="flex-1 rounded-lg border border-ok-border bg-ok-soft px-2.5 py-1.5 text-[11px] font-medium text-ok-text transition hover:bg-ok hover:text-accent-fg"
             >
               {pendingConfirmation.is_mouse_grab ? "Resume" : "Allow Once"}
             </button>
@@ -219,7 +214,7 @@ export const SpeechBubble = memo(function SpeechBubble({
                   onClick={() =>
                     onConfirmDecision(pendingConfirmation.id, "allow_session")
                   }
-                  className="flex-1 rounded-xl bg-sky-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-400/35 transition hover:bg-sky-500/30"
+                  className="flex-1 rounded-lg border border-accent-border bg-accent-soft px-2.5 py-1.5 text-[11px] font-medium text-accent-text transition hover:bg-accent hover:text-accent-fg"
                 >
                   Allow Session
                 </button>
@@ -228,7 +223,7 @@ export const SpeechBubble = memo(function SpeechBubble({
             <button
               type="button"
               onClick={() => onConfirmDecision(pendingConfirmation.id, "deny")}
-              className="flex-1 rounded-xl bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 ring-1 ring-rose-400/35 transition hover:bg-rose-500/30"
+              className="flex-1 rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 text-[11px] font-medium text-danger-text transition hover:bg-danger hover:text-accent-fg"
             >
               {pendingConfirmation.is_mouse_grab ? "Cancel Task" : "Deny"}
             </button>
@@ -238,21 +233,19 @@ export const SpeechBubble = memo(function SpeechBubble({
 
       {text && (
         <div
-          className={`group relative rounded-2xl border px-3.5 py-2.5 text-[13px] leading-relaxed shadow-2xl shadow-slate-950/60 backdrop-blur-xl ${
-            isError
-              ? "border-rose-400/40 bg-slate-950/94 text-rose-100"
-              : "border-sky-400/30 bg-slate-900/92 text-slate-100"
+          className={`pc-overlay-card group relative rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed text-ink ${
+            isError ? "border-l-[3px] border-l-danger" : ""
           }`}
         >
-          {/* Directional speech tail pointing toward PeekChan (only when directly adjacent) */}
+          {/* Directional speech tail pointing toward PeekChan */}
           {showTail && (
             <span
               aria-hidden="true"
+              style={{
+                backgroundColor: "var(--pc-overlay-bg)",
+                borderColor: "var(--pc-overlay-border)",
+              }}
               className={`pointer-events-none absolute h-2.5 w-2.5 rotate-45 border ${
-                isError
-                  ? "border-rose-400/40 bg-slate-950/94"
-                  : "border-sky-400/30 bg-slate-900/92"
-              } ${
                 horizontalSide === "left" ? "right-6" : "left-6"
               } ${
                 verticalSide === "above"
@@ -263,14 +256,14 @@ export const SpeechBubble = memo(function SpeechBubble({
           )}
 
           {/* Hover- and focus-revealed compact bubble controls */}
-          <div className="pointer-events-none absolute -top-2.5 right-2 flex items-center gap-0.5 rounded-full border border-slate-700/80 bg-slate-900/95 px-1 py-0.5 opacity-0 shadow-lg transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+          <div className="pc-overlay-card-strong pointer-events-none absolute -top-2.5 right-2 flex items-center gap-0.5 rounded-full px-1 py-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
             {streaming && !statusPill && onAbort && (
               <button
                 type="button"
                 onClick={onAbort}
                 title="Stop response"
                 aria-label="Stop response"
-                className="rounded-full p-1 text-rose-300 hover:bg-rose-500/20"
+                className="rounded-full p-1 text-danger-text hover:bg-danger-soft"
               >
                 <Square className="h-2.5 w-2.5 fill-current" />
               </button>
@@ -280,10 +273,10 @@ export const SpeechBubble = memo(function SpeechBubble({
               onClick={handleCopy}
               title="Copy reply"
               aria-label={copied ? "Copied reply" : "Copy reply"}
-              className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+              className="rounded-full p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
             >
               {copied ? (
-                <Check className="h-3 w-3 text-emerald-400" />
+                <Check className="h-3 w-3 text-ok-text" />
               ) : (
                 <Copy className="h-3 w-3" />
               )}
@@ -295,7 +288,7 @@ export const SpeechBubble = memo(function SpeechBubble({
                 title={expanded ? "Collapse" : "Expand"}
                 aria-label={expanded ? "Collapse speech bubble" : "Expand speech bubble"}
                 aria-expanded={expanded}
-                className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300"
+                className="rounded-full p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
               >
                 {expanded ? (
                   <Minimize2 className="h-3 w-3" />
@@ -309,7 +302,7 @@ export const SpeechBubble = memo(function SpeechBubble({
               onClick={onClose}
               title="Dismiss bubble"
               aria-label="Dismiss bubble"
-              className="rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+              className="rounded-full p-1 text-ink-muted hover:bg-danger-soft hover:text-danger-text"
             >
               <X className="h-3 w-3" />
             </button>
@@ -325,11 +318,11 @@ export const SpeechBubble = memo(function SpeechBubble({
             }`}
           >
             {isError && (
-              <AlertCircle className="mr-1.5 mb-0.5 inline-block h-3.5 w-3.5 text-rose-400" />
+              <AlertCircle className="mr-1.5 mb-0.5 inline-block h-3.5 w-3.5 text-danger-text" />
             )}
             <span>{text}</span>
             {streaming && (
-              <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-sky-400 align-middle" />
+              <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-[2px] bg-accent align-middle" />
             )}
           </div>
 
@@ -338,7 +331,7 @@ export const SpeechBubble = memo(function SpeechBubble({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-400/30 transition hover:bg-sky-500/30"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-accent-text transition hover:bg-accent hover:text-accent-fg"
               >
                 <Settings className="h-3 w-3" />
                 <span>{settingsActionLabel}</span>

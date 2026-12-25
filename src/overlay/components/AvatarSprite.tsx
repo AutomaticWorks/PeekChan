@@ -170,7 +170,7 @@ export const AvatarSprite = memo(function AvatarSprite({
       onKeyDown={handleKeyDown}
       onContextMenu={onContextMenu}
       style={{ width: size, height: size }}
-      className="group relative flex shrink-0 cursor-grab items-end justify-center rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 active:cursor-grabbing"
+      className="group relative flex shrink-0 cursor-grab items-end justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:cursor-grabbing"
     >
       <motion.div
         animate={speaking ? { y: 0 } : { y: [0, -2.5, 0] }}
@@ -202,7 +202,7 @@ export const AvatarSprite = memo(function AvatarSprite({
                   animate={{ opacity, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.96 }}
                   transition={{ duration: 0.14 }}
-                  className="pointer-events-none max-h-full max-w-full object-contain drop-shadow-[0_10px_18px_rgba(15,23,42,0.5)]"
+                  className="pointer-events-none max-h-full max-w-full object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.32)]"
                 />
               )}
             </AnimatePresence>

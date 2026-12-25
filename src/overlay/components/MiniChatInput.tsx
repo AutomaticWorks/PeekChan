@@ -63,7 +63,7 @@ export const MiniChatInput = memo(function MiniChatInput({
     inputRef.current?.focus();
   }, []);
 
-  // Update mic glow directly on DOM ref while listening so 20 Hz mic-level events
+  // Update subtle tactile ring on DOM ref while listening so 20 Hz mic-level events
   // never re-render MiniChatInput or OverlayApp.
   useEffect(() => {
     if (!listening || !showMicButton) {
@@ -79,8 +79,8 @@ export const MiniChatInput = memo(function MiniChatInput({
       .onMicLevel((level) => {
         const el = micBtnRef.current;
         if (!el) return;
-        el.style.boxShadow = `0 0 ${Math.round(6 + level * 14)}px rgba(244, 63, 94, ${
-          0.45 + level * 0.45
+        el.style.boxShadow = `0 0 0 ${Math.round(1 + level * 3)}px rgba(188, 77, 84, ${
+          0.32 + level * 0.35
         })`;
       })
       .then((fn) => {
@@ -164,15 +164,15 @@ export const MiniChatInput = memo(function MiniChatInput({
 
   return (
     <motion.form
-      initial={{ opacity: 0, y: 6, scale: 0.95 }}
+      initial={{ opacity: 0, y: 5, scale: 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 6, scale: 0.95 }}
-      transition={{ duration: 0.14 }}
+      exit={{ opacity: 0, y: 5, scale: 0.96 }}
+      transition={{ duration: 0.13 }}
       onSubmit={(e) => {
         e.preventDefault();
         handleSend();
       }}
-      className="flex w-full max-w-[330px] items-center gap-1.5 rounded-2xl border border-sky-400/35 bg-slate-900/95 px-2.5 py-1.5 shadow-2xl shadow-slate-950/70 backdrop-blur-xl"
+      className="pc-overlay-card-strong flex w-full max-w-[330px] items-center gap-1.5 rounded-xl px-2.5 py-1.5"
     >
       {showMicButton && (
         <button
@@ -188,12 +188,12 @@ export const MiniChatInput = memo(function MiniChatInput({
           title={micLabel}
           aria-label={micLabel}
           aria-pressed={listening || vadActive}
-          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition ${
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
             listening
-              ? "bg-rose-500 text-white"
+              ? "bg-danger text-accent-fg"
               : vadActive
-                ? "bg-emerald-500/85 text-white"
-                : "text-slate-300 hover:bg-slate-800 hover:text-sky-300"
+                ? "bg-ok text-accent-fg"
+                : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
           }`}
         >
           <Mic className="h-3.5 w-3.5" />
@@ -210,7 +210,7 @@ export const MiniChatInput = memo(function MiniChatInput({
         }}
         aria-label="Message PeekChan"
         placeholder={streaming ? "Type to interrupt PeekChan..." : placeholder}
-        className="min-w-0 flex-1 bg-transparent text-xs text-slate-100 placeholder-slate-400 outline-none"
+        className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder-ink-muted outline-none"
       />
 
       {streaming && !value.trim() && onAbort ? (
@@ -219,7 +219,7 @@ export const MiniChatInput = memo(function MiniChatInput({
           onClick={onAbort}
           title="Stop response"
           aria-label="Stop response"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-rose-500 text-white transition hover:bg-rose-400"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger text-accent-fg transition hover:brightness-110"
         >
           <Square className="h-3 w-3 fill-current" />
         </button>
@@ -229,7 +229,7 @@ export const MiniChatInput = memo(function MiniChatInput({
           disabled={!value.trim()}
           title="Send message"
           aria-label="Send message"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-sky-500 text-white transition hover:bg-sky-400 disabled:opacity-40"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-fg transition hover:bg-accent-hover disabled:opacity-40"
         >
           <Send className="h-3.5 w-3.5" />
         </button>
@@ -240,7 +240,7 @@ export const MiniChatInput = memo(function MiniChatInput({
         onClick={onClose}
         title="Close input"
         aria-label="Close chat input"
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink"
       >
         <X className="h-3.5 w-3.5" />
       </button>

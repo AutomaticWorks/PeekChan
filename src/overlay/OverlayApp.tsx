@@ -77,6 +77,8 @@ export function OverlayApp() {
 
   useEffect(() => {
     configRef.current = config;
+    const isDark = (config?.theme ?? "dark") === "dark";
+    document.documentElement.classList.toggle("dark", isDark);
   }, [config]);
 
   useEffect(() => {
@@ -724,13 +726,13 @@ export function OverlayApp() {
       <AnimatePresence>
         {overlayNotice && (
           <motion.div
-            initial={{ opacity: 0, y: isBelow ? -6 : 6, scale: 0.94 }}
+            initial={{ opacity: 0, y: isBelow ? -6 : 6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.94 }}
-            className="flex max-w-[330px] items-start gap-2 rounded-2xl border border-amber-400/40 bg-slate-950/95 px-3 py-2 text-[11px] text-amber-100 shadow-2xl backdrop-blur-xl"
+            exit={{ opacity: 0, scale: 0.96 }}
+            className="pc-overlay-card-strong flex max-w-[330px] items-start gap-2 rounded-xl border-l-[3px] border-l-warn px-3 py-2 text-[11px] text-ink"
           >
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <div className="min-w-0 flex-1 space-y-1">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn-text" />
+            <div className="min-w-0 flex-1 space-y-1.5">
               <p className="leading-snug break-words">{overlayNotice.text}</p>
               {overlayNotice.tab && (
                 <button
@@ -740,7 +742,7 @@ export function OverlayApp() {
                     setOverlayNotice(null);
                     void handleExitToSettings(tab);
                   }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                  className="inline-flex items-center gap-1 rounded-md border border-warn-border bg-warn-soft px-2 py-0.5 text-[10px] font-medium text-warn-text transition hover:bg-warn hover:text-accent-fg"
                 >
                   <Settings className="h-2.5 w-2.5" />
                   <span>
@@ -757,7 +759,7 @@ export function OverlayApp() {
               type="button"
               onClick={() => setOverlayNotice(null)}
               aria-label="Dismiss notice"
-              className="rounded p-0.5 text-amber-200/70 hover:text-amber-100"
+              className="rounded p-0.5 text-ink-muted hover:text-ink"
             >
               <X className="h-3 w-3" />
             </button>
@@ -786,29 +788,29 @@ export function OverlayApp() {
         <AnimatePresence>
           {contextMenuOpen && (
             <motion.div
-              initial={{ opacity: 0, scale: 0.92 }}
+              initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.92 }}
+              exit={{ opacity: 0, scale: 0.94 }}
               transition={{ duration: 0.12 }}
               onClick={(e) => e.stopPropagation()}
-              className={`absolute z-50 w-52 rounded-2xl border border-slate-700/80 bg-slate-900/95 p-1.5 text-xs text-slate-100 shadow-2xl backdrop-blur-xl ${
+              className={`pc-overlay-card-strong absolute z-50 w-52 rounded-xl p-1.5 text-xs text-ink ${
                 edge.horizontal_side === "left" ? "right-2" : "left-2"
               } ${isBelow ? "top-2" : "bottom-4"}`}
             >
               <ContextItem
-                icon={<Settings className="h-3.5 w-3.5 text-sky-400" />}
+                icon={<Settings className="h-3.5 w-3.5 text-ink-secondary" />}
                 label="Back to Config App"
                 onClick={() => void handleExitToSettings()}
               />
 
               <ContextItem
-                icon={<Users className="h-3.5 w-3.5 text-indigo-400" />}
+                icon={<Users className="h-3.5 w-3.5 text-ink-secondary" />}
                 label={`Switch Character (${allPacks.length})`}
                 onClick={() => setSwitchSubmenuOpen((v) => !v)}
               />
 
               {switchSubmenuOpen && (
-                <div className="my-1 ml-3 space-y-0.5 border-l border-slate-700 pl-2">
+                <div className="my-1 ml-3 space-y-0.5 border-l border-line-strong pl-2">
                   {allPacks.map((pack) => (
                     <button
                       key={pack.id}
@@ -822,35 +824,35 @@ export function OverlayApp() {
                         setContextMenuOpen(false);
                         setSwitchSubmenuOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-left text-[11px] transition ${
+                      className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11px] transition ${
                         pack.id === activePack?.id
-                          ? "bg-sky-500/20 text-sky-300"
-                          : "text-slate-300 hover:bg-slate-800"
+                          ? "bg-accent-soft font-medium text-accent-text"
+                          : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
                       }`}
                     >
                       <span className="truncate">{pack.name}</span>
-                      <span className="text-[10px] opacity-60">{pack.moods.length}</span>
+                      <span className="font-mono text-[10px] opacity-60">{pack.moods.length}</span>
                     </button>
                   ))}
                 </div>
               )}
 
               <ContextItem
-                icon={<OctagonX className="h-3.5 w-3.5 text-amber-400" />}
+                icon={<OctagonX className="h-3.5 w-3.5 text-warn-text" />}
                 label="Stop Speaking / Abort Task"
                 onClick={() => void handleStopAndReset()}
               />
 
               <ContextItem
-                icon={<RotateCcw className="h-3.5 w-3.5 text-slate-400" />}
+                icon={<RotateCcw className="h-3.5 w-3.5 text-ink-muted" />}
                 label="Reset Position"
                 onClick={() => void handleResetPosition()}
               />
 
-              <div className="my-1 h-px bg-slate-800" />
+              <div className="my-1 h-px bg-line" />
 
               <ContextItem
-                icon={<Power className="h-3.5 w-3.5 text-rose-400" />}
+                icon={<Power className="h-3.5 w-3.5 text-danger-text" />}
                 label="Quit PeekChan"
                 danger
                 onClick={() => void tauriClient.quitApp()}
@@ -894,10 +896,10 @@ function ContextItem({
     <button
       type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left font-medium transition ${
+      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium transition ${
         danger
-          ? "text-rose-400 hover:bg-rose-500/15"
-          : "text-slate-200 hover:bg-slate-800"
+          ? "text-danger-text hover:bg-danger-soft"
+          : "text-ink hover:bg-surface-hover"
       }`}
     >
       {icon}

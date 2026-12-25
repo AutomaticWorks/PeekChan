@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useShallow } from "zustand/react/shallow";
 import {
   AlertCircle,
+  ArrowUpRight,
   Brain,
   CheckCircle2,
   ChevronLeft,
@@ -13,6 +14,7 @@ import {
   Play,
   ShieldCheck,
   Sparkles,
+  UserCircle2,
   Volume2,
   X,
 } from "lucide-react";
@@ -186,7 +188,6 @@ export function HomePage() {
   }, [activePack?.id]);
 
   if (!config) return null;
-  const isDark = config.theme === "dark";
   const brainReady =
     brainKeyStatus === null ? true : !brainKeyStatus.requires_api_key || brainKeyStatus.has_key;
   const voiceReady = ttsStatus ? ttsStatus.ready : !config.voice.muted;
@@ -253,34 +254,20 @@ export function HomePage() {
     }
   };
 
-  const cardBg = isDark
-    ? "border-slate-800/80 bg-slate-900/60"
-    : "border-slate-200 bg-white";
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Compact Setup Nudge (only shown until dismissed & when an action is helpful) */}
       {!config.onboarding_dismissed && setupPrompt && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs ${
-            isDark
-              ? "border-sky-500/25 bg-sky-500/10 text-slate-200"
-              : "border-sky-200 bg-sky-50 text-slate-700"
-          }`}
-        >
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-line-strong border-l-[3px] border-l-accent bg-surface px-4 py-2.5 text-xs">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Sparkles className="h-4 w-4 shrink-0 text-sky-400" />
-            <p className="truncate">{setupPrompt.message}</p>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+            <p className="truncate text-ink">{setupPrompt.message}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setActiveTab(setupPrompt.tab)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                isDark
-                  ? "bg-sky-500/20 text-sky-300 hover:bg-sky-500/30"
-                  : "bg-sky-100 text-sky-700 hover:bg-sky-200/80"
-              }`}
+              className="rounded-md border border-accent-border bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent-text transition hover:bg-accent hover:text-accent-fg"
             >
               {setupPrompt.actionLabel}
             </button>
@@ -290,11 +277,7 @@ export function HomePage() {
                 void patchConfig((c) => ({ ...c, onboarding_dismissed: true }))
               }
               aria-label="Dismiss setup tip"
-              className={`rounded-lg p-1 transition ${
-                isDark
-                  ? "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
-              }`}
+              className="rounded-md p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -302,82 +285,92 @@ export function HomePage() {
         </div>
       )}
 
-      {/* Hero Launch Card */}
-      <div
-        className={`grid grid-cols-1 gap-6 rounded-3xl border p-6 md:grid-cols-12 ${cardBg}`}
-      >
-        <div className="flex flex-col justify-between space-y-5 md:col-span-7">
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-sky-400">
-              {activePack
-                ? `${activePack.name} • ${activePack.moods.length} expression${
-                    activePack.moods.length === 1 ? "" : "s"
-                  }`
-                : "Desktop Companion"}
-            </p>
-            <h2 className="text-2xl font-bold tracking-tight">
+      {/* Companion Studio Card */}
+      <div className="grid grid-cols-1 gap-6 rounded-xl border border-line bg-surface p-6 md:grid-cols-12">
+        <div className="flex flex-col justify-between space-y-6 md:col-span-7">
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-ink-muted">
+              <span className="text-accent-text">{activePack ? activePack.name : "Companion"}</span>
+              {activePack && (
+                <>
+                  <span>&middot;</span>
+                  <span>
+                    {activePack.moods.length} expression
+                    {activePack.moods.length === 1 ? "" : "s"}
+                  </span>
+                </>
+              )}
+              {overlayVisible && (
+                <>
+                  <span>&middot;</span>
+                  <span className="inline-flex items-center gap-1 text-ok-text">
+                    <span className="h-1.5 w-1.5 rounded-full bg-ok" />
+                    On desktop
+                  </span>
+                </>
+              )}
+            </div>
+            <h2 className="text-[22px] leading-tight font-semibold tracking-tight text-ink">
               Summon PeekChan to your desktop
             </h2>
-            <p className="text-sm leading-relaxed text-slate-400">
-              Hides this window to the system tray and launches your draggable companion.
-              Single-click her to chat or right-click to switch packs and return here.
+            <p className="max-w-md text-[13px] leading-relaxed text-ink-secondary">
+              Minimizes this studio to the system tray and floats your companion on screen.
+              Click her to chat, or right-click to switch packs and return here.
             </p>
           </div>
 
-          {/* Clean Segmented Mode Switch */}
+          {/* Tactile Segmented Mode Switch */}
           <div className="space-y-2">
-            <div
-              className={`inline-flex rounded-xl border p-1 ${
-                isDark
-                  ? "border-slate-800 bg-slate-950/60"
-                  : "border-slate-200 bg-slate-100/80"
-              }`}
-            >
+            <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-0.5">
               <button
                 type="button"
                 onClick={() => void patchConfig((c) => ({ ...c, mode: "chat_only" }))}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
                   config.mode === "chat_only"
-                    ? isDark
-                      ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30"
-                      : "bg-white text-sky-700 shadow-xs ring-1 ring-slate-200"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-surface-active text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-line"
+                    : "text-ink-secondary hover:text-ink"
                 }`}
               >
-                <MessageSquare className="h-3.5 w-3.5" />
+                <MessageSquare
+                  className={`h-3.5 w-3.5 ${
+                    config.mode === "chat_only" ? "text-accent-text" : "text-ink-muted"
+                  }`}
+                />
                 <span>Chat-Only</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => void patchConfig((c) => ({ ...c, mode: "computer_use" }))}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
                   config.mode === "computer_use"
-                    ? isDark
-                      ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/30"
-                      : "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-surface-active text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-line"
+                    : "text-ink-secondary hover:text-ink"
                 }`}
               >
-                <Monitor className="h-3.5 w-3.5" />
+                <Monitor
+                  className={`h-3.5 w-3.5 ${
+                    config.mode === "computer_use" ? "text-agent-text" : "text-ink-muted"
+                  }`}
+                />
                 <span>Computer Use</span>
               </button>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-ink-muted">
               {config.mode === "chat_only"
                 ? "Safe default — no mouse or keyboard control tools exposed."
-                : "Sees your screen, inspects UI trees, and asks before risky actions."}
+                : "Observes your screen, inspects UI trees, and asks before risky actions."}
             </p>
           </div>
 
           {/* Launch Buttons */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               type="button"
               onClick={handleStart}
-              className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-sky-500/20 transition hover:brightness-110 active:scale-[0.98]"
+              className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-[13px] font-medium text-accent-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-accent-hover active:translate-y-[0.5px]"
             >
-              <Play className="h-4 w-4 fill-current" />
+              <Play className="h-3.5 w-3.5 fill-current" />
               <span>{overlayVisible ? "Show & Focus PeekChan" : "Start PeekChan"}</span>
             </button>
 
@@ -385,11 +378,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={handleExitOverlay}
-                className={`rounded-2xl border px-4 py-3 text-sm font-medium transition ${
-                  isDark
-                    ? "border-slate-700 text-slate-300 hover:bg-slate-800/70"
-                    : "border-slate-300 text-slate-700 hover:bg-slate-100"
-                }`}
+                className="rounded-lg border border-line-strong bg-surface-subtle px-4 py-2.5 text-[13px] font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
               >
                 Hide Overlay
               </button>
@@ -397,19 +386,22 @@ export function HomePage() {
           </div>
         </div>
 
-        {/* Clean Live Avatar Preview */}
-        <div
-          className={`flex flex-col items-center justify-between rounded-2xl border p-4 md:col-span-5 ${
-            isDark
-              ? "border-slate-800/90 bg-slate-950/60"
-              : "border-slate-200 bg-slate-50/70"
-          }`}
-        >
-          <div className="relative my-2 flex h-48 w-full items-center justify-center">
+        {/* Architectural Studio Mat Avatar Stage */}
+        <div className="pc-studio-mat flex flex-col items-center justify-between rounded-lg border border-line p-3.5 md:col-span-5">
+          <div className="flex w-full items-center justify-between text-[11px] text-ink-muted">
+            <span className="font-medium">Stage Preview</span>
+            {moods.length > 0 && (
+              <span className="font-mono">
+                {selectedMoodIdx + 1} / {moods.length}
+              </span>
+            )}
+          </div>
+
+          <div className="relative my-3 flex h-44 w-full items-end justify-center">
+            {/* Grounded physical contact shadow (no neon glow) */}
             <div
-              className={`pointer-events-none absolute h-32 w-32 rounded-full blur-2xl ${
-                isDark ? "bg-sky-500/12" : "bg-sky-400/15"
-              }`}
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-1 h-2.5 w-24 rounded-full bg-black/15 blur-[5px] dark:bg-black/45"
             />
             <AnimatePresence mode="wait">
               {selectedMood && (
@@ -417,53 +409,45 @@ export function HomePage() {
                   key={selectedMood.file_path}
                   src={toAssetUrl(selectedMood.file_path)}
                   alt={selectedMood.id}
-                  initial={{ opacity: 0, scale: 0.94, y: 4 }}
-                  animate={{ opacity: 1, scale: 1, y: [0, -3, 0] }}
-                  exit={{ opacity: 0, scale: 0.96 }}
+                  initial={{ opacity: 0, scale: 0.96, y: 3 }}
+                  animate={{ opacity: 1, scale: 1, y: [0, -2.5, 0] }}
+                  exit={{ opacity: 0, scale: 0.97 }}
                   transition={{
-                    opacity: { duration: 0.16 },
-                    scale: { duration: 0.16 },
-                    y: { duration: 3.6, repeat: Infinity, ease: "easeInOut" },
+                    opacity: { duration: 0.14 },
+                    scale: { duration: 0.14 },
+                    y: { duration: 3.8, repeat: Infinity, ease: "easeInOut" },
                   }}
                   style={{
                     transform: config.overlay.flip_horizontal ? "scaleX(-1)" : undefined,
                     opacity: config.overlay.opacity,
                   }}
-                  className="relative max-h-44 max-w-44 object-contain drop-shadow-[0_12px_20px_rgba(14,165,233,0.18)]"
+                  className="relative max-h-40 max-w-40 object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.18)]"
                 />
               )}
             </AnimatePresence>
           </div>
 
-          {/* Compact Mood Switcher (replaces noisy scrollable pill wall) */}
+          {/* Clean Mood Switcher Plate */}
           {moods.length > 0 && (
-            <div className="flex w-full items-center justify-between gap-1.5 pt-1">
+            <div className="flex w-full items-center gap-1 rounded-md border border-line bg-surface p-1">
               <button
                 type="button"
                 onClick={() => cycleMood(-1)}
                 disabled={moods.length <= 1}
                 aria-label="Previous mood"
-                className={`rounded-lg p-1.5 transition disabled:opacity-30 ${
-                  isDark
-                    ? "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                    : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
-                }`}
+                className="rounded p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink disabled:opacity-30"
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-3.5 w-3.5" />
               </button>
 
               <select
                 value={selectedMood?.id ?? ""}
                 onChange={(e) => setPreviewMoodId(e.target.value)}
                 aria-label="Preview mood"
-                className={`min-w-0 flex-1 rounded-lg border px-2.5 py-1 text-center font-mono text-xs outline-none focus:border-sky-500 ${
-                  isDark
-                    ? "border-slate-800 bg-slate-900 text-sky-300"
-                    : "border-slate-200 bg-white text-sky-700"
-                }`}
+                className="min-w-0 flex-1 bg-transparent px-1.5 py-0.5 text-center font-mono text-xs font-medium text-ink outline-none"
               >
                 {moods.map((m) => (
-                  <option key={m.id} value={m.id}>
+                  <option key={m.id} value={m.id} className="bg-surface text-ink">
                     {m.id}
                   </option>
                 ))}
@@ -474,27 +458,25 @@ export function HomePage() {
                 onClick={() => cycleMood(1)}
                 disabled={moods.length <= 1}
                 aria-label="Next mood"
-                className={`rounded-lg p-1.5 transition disabled:opacity-30 ${
-                  isDark
-                    ? "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                    : "text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
-                }`}
+                className="rounded p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink disabled:opacity-30"
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
         </div>
       </div>
 
-      {/* System Status Grid — spacious 2–3 column layout so values never get squished */}
-      <div className="space-y-2.5">
-        <h3 className="px-0.5 text-xs font-semibold tracking-wider text-slate-400 uppercase">
-          System Status
-        </h3>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {/* System Status Grid */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between px-0.5">
+          <h3 className="text-xs font-medium text-ink-muted">System Readiness</h3>
+          <span className="text-[11px] text-ink-muted">
+            Click any module to configure
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           <StatusCard
-            isDark={isDark}
             icon={Sparkles}
             title="Character"
             status={activePack ? `${activePack.name} (${activePack.moods.length})` : "None"}
@@ -502,19 +484,17 @@ export function HomePage() {
             onClick={() => setActiveTab("avatar")}
           />
           <StatusCard
-            isDark={isDark}
             icon={Brain}
             title="Brain"
             status={
               brainReady
-                ? `${config.brain.provider} • ${config.brain.model}`
-                : `${config.brain.provider} • Key needed`
+                ? `${config.brain.provider} · ${config.brain.model}`
+                : `${config.brain.provider} · Key needed`
             }
             ok={brainReady}
             onClick={() => setActiveTab("brain")}
           />
           <StatusCard
-            isDark={isDark}
             icon={Volume2}
             title="Voice Output"
             status={
@@ -528,7 +508,6 @@ export function HomePage() {
             onClick={() => setActiveTab("voice")}
           />
           <StatusCard
-            isDark={isDark}
             icon={Mic}
             title="Voice Input"
             status={sttStatus ? sttStatus.detail : `PTT (${config.voice.ptt_shortcut})`}
@@ -536,7 +515,6 @@ export function HomePage() {
             onClick={() => setActiveTab("voice")}
           />
           <StatusCard
-            isDark={isDark}
             icon={ShieldCheck}
             title="Safety & Hotkeys"
             status={
@@ -544,10 +522,21 @@ export function HomePage() {
                 ? "OS permission needed"
                 : shortcutStatus && !shortcutStatus.kill_switch_registered
                   ? `${config.safety.kill_switch_shortcut} (inactive)`
-                  : `${config.safety.kill_switch_shortcut} • Ready`
+                  : `${config.safety.kill_switch_shortcut} · Ready`
             }
             ok={safetyReady}
             onClick={() => setActiveTab("safety")}
+          />
+          <StatusCard
+            icon={UserCircle2}
+            title="Personality"
+            status={`${config.persona.preset_id} · ${
+              config.persona.language_preference === "auto"
+                ? "Auto lang"
+                : config.persona.language_preference.toUpperCase()
+            }`}
+            ok={Boolean(config.persona.system_prompt.trim())}
+            onClick={() => setActiveTab("persona")}
           />
         </div>
       </div>
@@ -556,14 +545,12 @@ export function HomePage() {
 }
 
 function StatusCard({
-  isDark,
   icon: Icon,
   title,
   status,
   ok,
   onClick,
 }: {
-  isDark: boolean;
   icon: typeof Sparkles;
   title: string;
   status: string;
@@ -574,29 +561,24 @@ function StatusCard({
     <button
       type="button"
       onClick={onClick}
-      className={`flex items-center gap-3 rounded-2xl border px-4 py-3.5 text-left transition hover:border-sky-500/40 ${
-        isDark
-          ? "border-slate-800/80 bg-slate-900/60"
-          : "border-slate-200 bg-white"
-      }`}
+      className="group flex items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 text-left transition hover:border-line-strong hover:bg-surface-hover/40"
     >
-      <div
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-          isDark ? "bg-slate-800/80 text-sky-400" : "bg-sky-50 text-sky-600"
-        }`}
-      >
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-subtle text-ink-secondary transition group-hover:text-ink">
         <Icon className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium text-slate-400">{title}</p>
-          {ok ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-          ) : (
-            <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-          )}
+          <p className="text-[11px] font-medium text-ink-muted">{title}</p>
+          <div className="flex items-center gap-1">
+            {ok ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ok-text" />
+            ) : (
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-warn-text" />
+            )}
+            <ArrowUpRight className="h-3 w-3 text-ink-muted opacity-0 transition-opacity group-hover:opacity-100" />
+          </div>
         </div>
-        <p className="mt-0.5 truncate text-xs font-semibold">{status}</p>
+        <p className="mt-0.5 truncate text-xs font-medium text-ink">{status}</p>
       </div>
     </button>
   );

@@ -112,16 +112,6 @@ export function SafetySettings() {
   }, [config?.safety.max_agent_steps]);
 
   if (!config) return null;
-  const isDark = config.theme === "dark";
-  const cardBg = isDark
-    ? "border-slate-800/80 bg-slate-900/60"
-    : "border-slate-200 bg-white";
-  const subCardBg = isDark
-    ? "border-slate-800 bg-slate-950/60"
-    : "border-slate-200 bg-slate-50";
-  const inputBg = isDark
-    ? "border-slate-700 bg-slate-950 text-slate-100"
-    : "border-slate-300 bg-slate-50 text-slate-900";
 
   const handleSaveKillSwitch = async () => {
     const trimmed = killDraft.trim();
@@ -268,8 +258,10 @@ export function SafetySettings() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Computer Use &amp; Safety</h2>
-          <p className="text-sm text-slate-400">
+          <h2 className="text-lg font-semibold tracking-tight text-ink">
+            Computer Use &amp; Safety
+          </h2>
+          <p className="text-[13px] text-ink-secondary">
             Desktop control permissions, confirmation tiers, shell guardrails, and kill-switch.
           </p>
         </div>
@@ -277,42 +269,30 @@ export function SafetySettings() {
         <button
           type="button"
           onClick={() => void handleTriggerEmergencyStop()}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
-            isDark
-              ? "border-rose-500/40 bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
-              : "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
-          }`}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-danger-border bg-danger-soft px-3.5 py-1.5 text-xs font-medium text-danger-text transition hover:bg-danger hover:text-accent-fg"
         >
-          <OctagonX className="h-4 w-4" />
+          <OctagonX className="h-3.5 w-3.5" />
           <span>Emergency Stop</span>
         </button>
       </div>
 
       {/* Mode & Confirmation Controls */}
-      <div className={`space-y-5 rounded-2xl border p-5 ${cardBg}`}>
+      <div className="space-y-5 rounded-xl border border-line bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold">Operating Mode</p>
-            <p className="text-xs text-slate-400">
+            <p className="text-[13px] font-semibold text-ink">Operating Mode</p>
+            <p className="text-xs text-ink-secondary">
               Chat-Only exposes no mouse or keyboard tools.
             </p>
           </div>
-          <div
-            className={`inline-flex rounded-xl border p-1 ${
-              isDark
-                ? "border-slate-800 bg-slate-950/60"
-                : "border-slate-200 bg-slate-100/80"
-            }`}
-          >
+          <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-0.5">
             <button
               type="button"
               onClick={() => void patchConfig((c) => ({ ...c, mode: "chat_only" }))}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
                 config.mode === "chat_only"
-                  ? isDark
-                    ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30"
-                    : "bg-white text-sky-700 shadow-xs ring-1 ring-slate-200"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-surface-active text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-line"
+                  : "text-ink-secondary hover:text-ink"
               }`}
             >
               Chat-Only
@@ -320,12 +300,10 @@ export function SafetySettings() {
             <button
               type="button"
               onClick={() => void patchConfig((c) => ({ ...c, mode: "computer_use" }))}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
                 config.mode === "computer_use"
-                  ? isDark
-                    ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/30"
-                    : "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-surface-active text-agent-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-line"
+                  : "text-ink-secondary hover:text-ink"
               }`}
             >
               Computer Use
@@ -333,14 +311,17 @@ export function SafetySettings() {
           </div>
         </div>
 
-        <div className={`h-px ${isDark ? "bg-slate-800/70" : "bg-slate-200"}`} />
+        <div className="h-px bg-line" />
 
-        <label className="flex items-center justify-between gap-4">
+        <label className="flex cursor-pointer items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-semibold">Allow read-only Screen Peek in Chat-Only Mode</p>
-            <p className="text-xs text-slate-400">
-              Exposes only a single read-only <code>capture_screen</code> tool when you ask
-              PeekChan what is on your screen—no mouse or keyboard control.
+            <p className="text-[13px] font-semibold text-ink">
+              Allow read-only Screen Peek in Chat-Only Mode
+            </p>
+            <p className="text-xs text-ink-secondary">
+              Exposes only a single read-only{" "}
+              <code className="font-mono text-ink">capture_screen</code> tool when you ask
+              PeekChan what is on your screen — no mouse or keyboard control.
             </p>
           </div>
           <input
@@ -352,13 +333,13 @@ export function SafetySettings() {
                 safety: { ...c.safety, allow_screen_peek_in_chat_mode: e.target.checked },
               }))
             }
-            className="h-4 w-4 accent-sky-500"
+            className="h-4 w-4 shrink-0 accent-accent"
           />
         </label>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-400">Confirmation Tier</span>
+            <span className="text-xs font-medium text-ink-secondary">Confirmation Tier</span>
             <select
               value={config.safety.confirmation_tier}
               onChange={(e) =>
@@ -370,20 +351,26 @@ export function SafetySettings() {
                   },
                 }))
               }
-              className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+              className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
             >
-              <option value="ask_on_destructive">Ask on destructive actions (Default)</option>
-              <option value="ask_before_every_action">Ask before every action</option>
-              <option value="autonomous">Autonomous (still obeys kill-switch &amp; shell gates)</option>
+              <option value="ask_on_destructive" className="bg-surface text-ink">
+                Ask on destructive actions (Default)
+              </option>
+              <option value="ask_before_every_action" className="bg-surface text-ink">
+                Ask before every action
+              </option>
+              <option value="autonomous" className="bg-surface text-ink">
+                Autonomous (still obeys kill-switch &amp; shell gates)
+              </option>
             </select>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-ink-muted">
               Confirmation cards appear inline inside PeekChan&apos;s speech bubble with Allow
               Once, Allow Session, and Deny buttons.
             </p>
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-400">
+            <span className="text-xs font-medium text-ink-secondary">
               Max Agent Steps per Turn ({config.safety.max_agent_steps})
             </span>
             <input
@@ -399,31 +386,27 @@ export function SafetySettings() {
                   commitMaxAgentSteps(maxStepsDraft);
                 }
               }}
-              className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
+              className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-accent"
             />
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-ink-muted">
               Bounds each ReAct tool loop (default 15, max 50) so PeekChan never runs indefinitely.
             </p>
           </label>
         </div>
 
         {/* Emergency Kill-Switch & Mouse-Grab Abort */}
-        <div className={`space-y-3 rounded-xl border p-4 text-xs ${subCardBg}`}>
+        <div className="space-y-3 rounded-lg border border-line bg-surface-subtle p-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-semibold">
-              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+            <div className="flex items-center gap-2 font-semibold text-ink">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-warn-text" />
               <span>Emergency Kill-Switch</span>
             </div>
             {shortcutStatus && (
               <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
                   shortcutStatus.kill_switch_registered
-                    ? isDark
-                      ? "bg-emerald-500/15 text-emerald-400"
-                      : "bg-emerald-100 text-emerald-700"
-                    : isDark
-                      ? "bg-rose-500/15 text-rose-400"
-                      : "bg-rose-100 text-rose-700"
+                    ? "border-ok-border bg-ok-soft text-ok-text"
+                    : "border-danger-border bg-danger-soft text-danger-text"
                 }`}
               >
                 {shortcutStatus.kill_switch_registered
@@ -444,13 +427,13 @@ export function SafetySettings() {
                 }
               }}
               placeholder="Ctrl+Shift+Escape"
-              className={`min-w-[180px] flex-1 rounded-xl border px-3 py-1.5 font-mono text-xs outline-none focus:border-sky-500 ${inputBg}`}
+              className="min-w-[180px] flex-1 rounded-lg border border-line-strong bg-surface px-3 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
             />
             <button
               type="button"
               disabled={!killDraft.trim()}
               onClick={() => void handleSaveKillSwitch()}
-              className="rounded-xl bg-sky-500 px-3 py-1.5 font-semibold text-white transition hover:bg-sky-400 disabled:opacity-40"
+              className="rounded-lg bg-accent px-3 py-1.5 font-medium text-accent-fg transition hover:bg-accent-hover disabled:opacity-40"
             >
               Save Hotkey
             </button>
@@ -458,37 +441,34 @@ export function SafetySettings() {
               type="button"
               onClick={() => void handleReregisterShortcuts()}
               disabled={reregistering}
-              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 font-medium transition disabled:opacity-50 ${
-                isDark
-                  ? "border-slate-700 text-slate-300 hover:bg-slate-800"
-                  : "border-slate-300 text-slate-700 hover:bg-slate-100"
-              }`}
+              className="inline-flex items-center gap-1 rounded-lg border border-line-strong bg-surface px-3 py-1.5 font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${reregistering ? "animate-spin" : ""}`} />
               <span>Re-register</span>
             </button>
           </div>
 
-          <div className="flex items-start gap-2 text-[11px] text-slate-400">
-            <Hand className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+          <div className="flex items-start gap-2 text-[11px] text-ink-muted">
+            <Hand className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn-text" />
             <p>
               Aborts tasks, stops voice, and releases held keys immediately. Moving your mouse more
-              than <strong>150px</strong> from PeekChan&apos;s last target also pauses automation.
+              than <strong className="font-medium text-ink-secondary">150px</strong> from
+              PeekChan&apos;s last target also pauses automation.
             </p>
           </div>
         </div>
       </div>
 
       {/* Shell Command Guardrails */}
-      <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-400">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-danger-border bg-danger-soft text-danger-text">
               <Terminal className="h-4 w-4" />
             </div>
             <div>
-              <p className="text-sm font-semibold">Shell Command Tool (Opt-In)</p>
-              <p className="text-xs text-slate-400">
+              <p className="text-[13px] font-semibold text-ink">Shell Command Tool (Opt-In)</p>
+              <p className="text-xs text-ink-secondary">
                 {config.safety.allow_shell_command
                   ? "Enabled — non-allowlisted commands require confirmation and blocked patterns are always denied."
                   : "Disabled by default. Toggle on to configure allowlisted prefixes and blocked patterns."}
@@ -504,125 +484,129 @@ export function SafetySettings() {
                 safety: { ...c.safety, allow_shell_command: e.target.checked },
               }))
             }
-            className="h-4 w-4 accent-rose-500"
+            className="h-4 w-4 shrink-0 accent-danger"
           />
         </div>
 
         {config.safety.allow_shell_command && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {/* Allowed Prefixes */}
-          <div className={`space-y-2.5 rounded-xl border p-3.5 ${subCardBg}`}>
-            <p className="text-xs font-semibold text-emerald-400">
-              Allowlisted Shell Prefixes (Skip Prompt)
-            </p>
-            <div className="flex gap-1.5">
-              <input
-                value={newAllowedPrefix}
-                onChange={(e) => setNewAllowedPrefix(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddAllowedPrefix();
-                  }
-                }}
-                placeholder="e.g. git status"
-                className={`flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-sky-500 ${inputBg}`}
-              />
-              <button
-                type="button"
-                onClick={handleAddAllowedPrefix}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/30"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add</span>
-              </button>
+            {/* Allowed Prefixes */}
+            <div className="space-y-2.5 rounded-lg border border-line bg-surface-subtle p-3.5">
+              <p className="text-xs font-semibold text-ok-text">
+                Allowlisted Shell Prefixes (Skip Prompt)
+              </p>
+              <div className="flex gap-1.5">
+                <input
+                  value={newAllowedPrefix}
+                  onChange={(e) => setNewAllowedPrefix(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddAllowedPrefix();
+                    }
+                  }}
+                  placeholder="e.g. git status"
+                  className="flex-1 rounded-md border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddAllowedPrefix}
+                  className="inline-flex items-center gap-1 rounded-md border border-ok-border bg-ok-soft px-2.5 py-1.5 text-xs font-medium text-ok-text transition hover:bg-ok hover:text-accent-fg"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {config.safety.allowed_shell_prefixes.length === 0 ? (
+                  <span className="text-[11px] text-ink-muted">
+                    None — all shell commands require manual confirmation.
+                  </span>
+                ) : (
+                  config.safety.allowed_shell_prefixes.map((pref) => (
+                    <span
+                      key={pref}
+                      className="inline-flex items-center gap-1 rounded-md border border-ok-border bg-ok-soft px-2 py-0.5 font-mono text-[11px] text-ok-text"
+                    >
+                      {pref}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAllowedPrefix(pref)}
+                        aria-label={`Remove allowed prefix ${pref}`}
+                        className="opacity-75 hover:opacity-100"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {config.safety.allowed_shell_prefixes.length === 0 ? (
-                <span className="text-[11px] text-slate-500">
-                  None — all shell commands require manual confirmation.
-                </span>
-              ) : (
-                config.safety.allowed_shell_prefixes.map((pref) => (
+
+            {/* Blocked Patterns */}
+            <div className="space-y-2.5 rounded-lg border border-line bg-surface-subtle p-3.5">
+              <p className="text-xs font-semibold text-danger-text">
+                Blocked Shell Patterns (Always Denied)
+              </p>
+              <div className="flex gap-1.5">
+                <input
+                  value={newBlockedPattern}
+                  onChange={(e) => setNewBlockedPattern(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddBlockedPattern();
+                    }
+                  }}
+                  placeholder="e.g. rm -rf"
+                  className="flex-1 rounded-md border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs text-ink outline-none focus:border-danger"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddBlockedPattern}
+                  className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1.5 text-xs font-medium text-danger-text transition hover:bg-danger hover:text-accent-fg"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {config.safety.blocked_shell_patterns.map((pat) => (
                   <span
-                    key={pref}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 font-mono text-[11px] text-emerald-300 ring-1 ring-emerald-500/30"
+                    key={pat}
+                    className="inline-flex items-center gap-1 rounded-md border border-danger-border bg-danger-soft px-2 py-0.5 font-mono text-[11px] text-danger-text"
                   >
-                    {pref}
+                    {pat}
                     <button
                       type="button"
-                      onClick={() => handleRemoveAllowedPrefix(pref)}
-                      aria-label={`Remove allowed prefix ${pref}`}
-                      className="hover:text-white"
+                      onClick={() => handleRemoveBlockedPattern(pat)}
+                      aria-label={`Remove blocked pattern ${pat}`}
+                      className="opacity-75 hover:opacity-100"
                     >
                       <X className="h-3 w-3" />
                     </button>
                   </span>
-                ))
-              )}
+                ))}
+              </div>
             </div>
           </div>
-
-          {/* Blocked Patterns */}
-          <div className={`space-y-2.5 rounded-xl border p-3.5 ${subCardBg}`}>
-            <p className="text-xs font-semibold text-rose-400">
-              Blocked Shell Patterns (Always Denied)
-            </p>
-            <div className="flex gap-1.5">
-              <input
-                value={newBlockedPattern}
-                onChange={(e) => setNewBlockedPattern(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddBlockedPattern();
-                  }
-                }}
-                placeholder="e.g. rm -rf"
-                className={`flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-rose-500 ${inputBg}`}
-              />
-              <button
-                type="button"
-                onClick={handleAddBlockedPattern}
-                className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/30"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Add</span>
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {config.safety.blocked_shell_patterns.map((pat) => (
-                <span
-                  key={pat}
-                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] text-rose-300 ring-1 ring-rose-500/30"
-                >
-                  {pat}
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveBlockedPattern(pat)}
-                    aria-label={`Remove blocked pattern ${pat}`}
-                    className="hover:text-white"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          </div>
-        </div>
         )}
       </div>
 
       {/* OS Permissions Wizard & Vision Diagnostics */}
-      <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <Monitor className="h-5 w-5 text-sky-400" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-subtle text-ink-secondary">
+              <Monitor className="h-4 w-4" />
+            </div>
             <div>
-              <p className="text-sm font-semibold">OS Permissions &amp; Desktop Vision Diagnostics</p>
-              <p className="text-xs text-slate-400">
+              <p className="text-[13px] font-semibold text-ink">
+                OS Permissions &amp; Desktop Vision Diagnostics
+              </p>
+              <p className="text-xs text-ink-secondary">
                 {permissions
-                  ? `Platform: ${permissions.platform} • Self-exclusion: ${permissions.self_exclusion_mode}`
+                  ? `Platform: ${permissions.platform} · Self-exclusion: ${permissions.self_exclusion_mode}`
                   : "Checking screen capture and accessibility capabilities..."}
               </p>
             </div>
@@ -632,11 +616,7 @@ export function SafetySettings() {
             <button
               type="button"
               onClick={() => void refreshDiagnostics()}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                isDark
-                  ? "border-slate-700 text-slate-300 hover:bg-slate-800"
-                  : "border-slate-300 text-slate-700 hover:bg-slate-100"
-              }`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-subtle px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Recheck</span>
@@ -645,11 +625,7 @@ export function SafetySettings() {
               type="button"
               onClick={() => void handleTestObservation()}
               disabled={testingVision}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold ring-1 transition disabled:opacity-50 ${
-                isDark
-                  ? "bg-sky-500/20 text-sky-300 ring-sky-400/35 hover:bg-sky-500/30"
-                  : "bg-sky-100 text-sky-700 ring-sky-300 hover:bg-sky-200/70"
-              }`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft px-3.5 py-1.5 text-xs font-medium text-accent-text transition hover:bg-accent hover:text-accent-fg disabled:opacity-50"
             >
               {testingVision ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -667,7 +643,6 @@ export function SafetySettings() {
               title="Screen Capture"
               ok={permissions.screen_capture_ok}
               note={permissions.screen_capture_note}
-              subCardBg={subCardBg}
               actionLabel={
                 !permissions.screen_capture_ok && permissions.platform === "macos"
                   ? "Open Screen Settings"
@@ -679,7 +654,6 @@ export function SafetySettings() {
               title="Accessibility UI Tree"
               ok={permissions.accessibility_ok}
               note={permissions.accessibility_note}
-              subCardBg={subCardBg}
               actionLabel={
                 !permissions.accessibility_ok && permissions.platform === "macos"
                   ? "Open Accessibility"
@@ -691,7 +665,6 @@ export function SafetySettings() {
               title="Mouse & Keyboard Control"
               ok={permissions.input_control_ok}
               note={permissions.input_control_note}
-              subCardBg={subCardBg}
               actionLabel={
                 !permissions.input_control_ok && permissions.platform === "macos"
                   ? "Open Accessibility"
@@ -703,37 +676,31 @@ export function SafetySettings() {
         )}
 
         {observationResult && (
-          <div className={`space-y-2 rounded-xl border p-4 text-xs ${subCardBg}`}>
+          <div className="space-y-2 rounded-lg border border-line bg-surface-subtle p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-semibold text-emerald-400">
+              <div className="flex items-center gap-2 font-semibold text-ok-text">
                 <ShieldCheck className="h-4 w-4" />
                 <span>
                   Observation OK ({observationResult.duration_ms}ms) —{" "}
                   {observationResult.monitor_name}
                 </span>
               </div>
-              <span className="font-mono text-[11px] text-slate-400">
+              <span className="font-mono text-[11px] text-ink-muted">
                 OS {observationResult.screen_width}x{observationResult.screen_height} → LLM{" "}
                 {observationResult.image_width}x{observationResult.image_height} (
                 {Math.round(observationResult.scale_factor * 100)}% HiDPI,{" "}
                 {observationResult.jpeg_kb} KB JPEG)
               </span>
             </div>
-            <p className={isDark ? "text-slate-300" : "text-slate-700"}>
+            <p className="text-ink-secondary">
               Foreground Window:{" "}
-              <span className={`font-semibold ${isDark ? "text-sky-300" : "text-sky-700"}`}>
+              <span className="font-semibold text-ink">
                 {observationResult.window_title || "(untitled)"}
               </span>{" "}
-              • {observationResult.ui_element_count} interactive UI elements detected
+              &middot; {observationResult.ui_element_count} interactive UI elements detected
             </p>
             {observationResult.sample_elements.length > 0 && (
-              <div
-                className={`max-h-28 overflow-y-auto rounded-lg border p-2 font-mono text-[11px] ${
-                  isDark
-                    ? "border-slate-800 bg-slate-950/80 text-slate-300"
-                    : "border-slate-200 bg-white text-slate-700"
-                }`}
-              >
+              <div className="max-h-28 overflow-y-auto rounded-md border border-line bg-surface p-2 font-mono text-[11px] text-ink-secondary">
                 {observationResult.sample_elements.map((line, i) => (
                   <div key={i} className="truncate">
                     {line}
@@ -742,7 +709,7 @@ export function SafetySettings() {
               </div>
             )}
             {observationResult.accessibility_note && (
-              <p className="text-[11px] text-amber-300">{observationResult.accessibility_note}</p>
+              <p className="text-[11px] text-warn-text">{observationResult.accessibility_note}</p>
             )}
           </div>
         )}
@@ -755,35 +722,33 @@ function PermissionTile({
   title,
   ok,
   note,
-  subCardBg,
   actionLabel,
   onAction,
 }: {
   title: string;
   ok: boolean;
   note: string;
-  subCardBg: string;
   actionLabel?: string;
   onAction: () => void;
 }) {
   return (
-    <div className={`flex flex-col justify-between gap-2 rounded-xl border p-3.5 ${subCardBg}`}>
+    <div className="flex flex-col justify-between gap-2 rounded-lg border border-line bg-surface-subtle p-3.5">
       <div>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold">{title}</span>
+          <span className="text-xs font-semibold text-ink">{title}</span>
           {ok ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+            <CheckCircle2 className="h-4 w-4 text-ok-text" />
           ) : (
-            <ShieldAlert className="h-4 w-4 text-amber-400" />
+            <ShieldAlert className="h-4 w-4 text-warn-text" />
           )}
         </div>
-        <p className="mt-1.5 text-[11px] leading-relaxed text-slate-400">{note}</p>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-ink-muted">{note}</p>
       </div>
       {actionLabel && (
         <button
           type="button"
           onClick={onAction}
-          className="inline-flex items-center gap-1 self-start rounded-lg bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/30"
+          className="inline-flex items-center gap-1 self-start rounded-md border border-warn-border bg-warn-soft px-2.5 py-1 text-[11px] font-medium text-warn-text transition hover:bg-warn hover:text-accent-fg"
         >
           <span>{actionLabel}</span>
           <ExternalLink className="h-3 w-3" />
