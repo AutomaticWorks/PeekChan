@@ -272,19 +272,68 @@ impl OsAccessibility for WindowsUiaAccessibility {
 }
 
 #[cfg(target_os = "windows")]
+#[allow(non_upper_case_globals)]
+fn windows_control_type_role(
+    ctrl_type: windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID,
+) -> Option<&'static str> {
+    use windows::Win32::UI::Accessibility::{
+        UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId,
+        UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_HyperlinkControlTypeId,
+        UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
+        UIA_SliderControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
+        UIA_TreeItemControlTypeId,
+    };
+
+    match ctrl_type {
+        UIA_ButtonControlTypeId => Some("Button"),
+        UIA_EditControlTypeId => Some("Edit"),
+        UIA_HyperlinkControlTypeId => Some("Link"),
+        UIA_MenuItemControlTypeId => Some("MenuItem"),
+        UIA_TabItemControlTypeId => Some("Tab"),
+        UIA_CheckBoxControlTypeId => Some("CheckBox"),
+        UIA_RadioButtonControlTypeId => Some("RadioButton"),
+        UIA_ComboBoxControlTypeId => Some("ComboBox"),
+        UIA_ListItemControlTypeId => Some("ListItem"),
+        UIA_TreeItemControlTypeId => Some("TreeItem"),
+        UIA_SliderControlTypeId => Some("Slider"),
+        UIA_DocumentControlTypeId => Some("Document"),
+        UIA_TextControlTypeId => Some("Text"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[allow(non_upper_case_globals)]
+fn is_windows_leaf_control_type(
+    ctrl_type: windows::Win32::UI::Accessibility::UIA_CONTROLTYPE_ID,
+) -> bool {
+    use windows::Win32::UI::Accessibility::{
+        UIA_CheckBoxControlTypeId, UIA_ImageControlTypeId, UIA_ProgressBarControlTypeId,
+        UIA_RadioButtonControlTypeId, UIA_ScrollBarControlTypeId, UIA_SeparatorControlTypeId,
+        UIA_SliderControlTypeId, UIA_TextControlTypeId, UIA_ThumbControlTypeId,
+    };
+
+    matches!(
+        ctrl_type,
+        UIA_TextControlTypeId
+            | UIA_ImageControlTypeId
+            | UIA_SeparatorControlTypeId
+            | UIA_ThumbControlTypeId
+            | UIA_ProgressBarControlTypeId
+            | UIA_ScrollBarControlTypeId
+            | UIA_CheckBoxControlTypeId
+            | UIA_RadioButtonControlTypeId
+            | UIA_SliderControlTypeId
+    )
+}
+
+#[cfg(target_os = "windows")]
 fn capture_windows_uia(max_elements: usize) -> Result<AccessibilitySnapshot, String> {
-    use std::collections::VecDeque;
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
-    use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, IUIAutomationElement, UIA_ButtonControlTypeId,
-        UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId,
-        UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId,
-        UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId, UIA_SliderControlTypeId,
-        UIA_TabItemControlTypeId, UIA_TextControlTypeId, UIA_TreeItemControlTypeId,
-    };
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationElement};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
     };
@@ -334,112 +383,7 @@ fn capture_windows_uia(max_elements: usize) -> Result<AccessibilitySnapshot, Str
             .ElementFromHandle(hwnd)
             .map_err(|e| format!("Failed to inspect foreground window: {}", e))?;
 
-        let walker = uia
-            .ControlViewWalker()
-            .map_err(|e| format!("Failed to obtain UIA ControlViewWalker: {}", e))?;
-
-        let mut elements: Vec<UiElementNode> = Vec::with_capacity(max_elements);
-        let mut queue: VecDeque<(IUIAutomationElement, usize)> = VecDeque::new();
-        queue.push_back((root, 0));
-
-        const MAX_DEPTH: usize = 8;
-        const MAX_VISITED: usize = 600;
-        let mut visited = 0usize;
-
-        while let Some((el, depth)) = queue.pop_front() {
-            if elements.len() >= max_elements || visited >= MAX_VISITED {
-                break;
-            }
-            visited += 1;
-
-            if depth > 0 {
-                let ctrl_type = el.CurrentControlType().unwrap_or_default();
-                #[allow(non_upper_case_globals)]
-                let role_opt = match ctrl_type {
-                    UIA_ButtonControlTypeId => Some("Button"),
-                    UIA_EditControlTypeId => Some("Edit"),
-                    UIA_HyperlinkControlTypeId => Some("Link"),
-                    UIA_MenuItemControlTypeId => Some("MenuItem"),
-                    UIA_TabItemControlTypeId => Some("Tab"),
-                    UIA_CheckBoxControlTypeId => Some("CheckBox"),
-                    UIA_RadioButtonControlTypeId => Some("RadioButton"),
-                    UIA_ComboBoxControlTypeId => Some("ComboBox"),
-                    UIA_ListItemControlTypeId => Some("ListItem"),
-                    UIA_TreeItemControlTypeId => Some("TreeItem"),
-                    UIA_SliderControlTypeId => Some("Slider"),
-                    UIA_DocumentControlTypeId => Some("Document"),
-                    UIA_TextControlTypeId => Some("Text"),
-                    _ => None,
-                };
-
-                if let Some(role) = role_opt {
-                    let is_offscreen = el
-                        .CurrentIsOffscreen()
-                        .map(|b| b.as_bool())
-                        .unwrap_or(false);
-                    if !is_offscreen {
-                        let rect: RECT = el.CurrentBoundingRectangle().unwrap_or_default();
-                        let width = rect.right - rect.left;
-                        let height = rect.bottom - rect.top;
-                        if width > 2 && height > 2 {
-                            let name = el
-                                .CurrentName()
-                                .map(|b| b.to_string())
-                                .unwrap_or_default()
-                                .trim()
-                                .to_string();
-
-                            // Skip unlabeled static text nodes to keep UI tree dense & useful
-                            if (role != "Text" || (!name.is_empty() && name.len() <= 80))
-                                && (!name.is_empty() || role == "Edit" || role == "Document")
-                            {
-                                let enabled = el
-                                    .CurrentIsEnabled()
-                                    .map(|b| b.as_bool())
-                                    .unwrap_or(true);
-                                let focused = el
-                                    .CurrentHasKeyboardFocus()
-                                    .map(|b| b.as_bool())
-                                    .unwrap_or(false);
-                                elements.push(UiElementNode {
-                                    ref_id: elements.len() + 1,
-                                    role: role.to_string(),
-                                    name: if name.is_empty() {
-                                        format!("({})", role)
-                                    } else {
-                                        name
-                                    },
-                                    value: None,
-                                    screen_x: rect.left + width / 2,
-                                    screen_y: rect.top + height / 2,
-                                    width,
-                                    height,
-                                    enabled,
-                                    focused,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-
-            if depth < MAX_DEPTH {
-                if let Ok(mut child) = walker.GetFirstChildElement(&el) {
-                    let mut siblings = 0usize;
-                    loop {
-                        queue.push_back((child.clone(), depth + 1));
-                        siblings += 1;
-                        if siblings >= 48 || visited + queue.len() >= MAX_VISITED {
-                            break;
-                        }
-                        match walker.GetNextSiblingElement(&child) {
-                            Ok(next) => child = next,
-                            Err(_) => break,
-                        }
-                    }
-                }
-            }
-        }
+        let elements = traverse_windows_uia_tree(&uia, root, max_elements)?;
 
         Ok(AccessibilitySnapshot {
             available: true,
@@ -450,6 +394,201 @@ fn capture_windows_uia(max_elements: usize) -> Result<AccessibilitySnapshot, Str
             note: None,
         })
     }
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn traverse_windows_uia_tree(
+    uia: &windows::Win32::UI::Accessibility::IUIAutomation,
+    root: windows::Win32::UI::Accessibility::IUIAutomationElement,
+    max_elements: usize,
+) -> Result<Vec<UiElementNode>, String> {
+    use std::collections::VecDeque;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::Accessibility::{
+        AutomationElementMode_Full, IUIAutomationCacheRequest, IUIAutomationElement,
+        IUIAutomationTreeWalker, TreeScope_Children, TreeScope_Element,
+        UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
+        UIA_HasKeyboardFocusPropertyId, UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId,
+        UIA_NamePropertyId, UIA_CONTROLTYPE_ID,
+    };
+
+    unsafe fn extract_cached_node(
+        el: &IUIAutomationElement,
+        ctrl_type: UIA_CONTROLTYPE_ID,
+        ref_id: usize,
+    ) -> Option<UiElementNode> {
+        let role = windows_control_type_role(ctrl_type)?;
+        let is_offscreen = el
+            .CachedIsOffscreen()
+            .map(|b| b.as_bool())
+            .unwrap_or(false);
+        if is_offscreen {
+            return None;
+        }
+        let rect: RECT = el.CachedBoundingRectangle().unwrap_or_default();
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 2 || height <= 2 {
+            return None;
+        }
+        let name = el
+            .CachedName()
+            .map(|b| b.to_string())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+
+        // Skip unlabeled static text nodes to keep UI tree dense & useful
+        if (role == "Text" && (name.is_empty() || name.len() > 80))
+            || (name.is_empty() && role != "Edit" && role != "Document")
+        {
+            return None;
+        }
+
+        let enabled = el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true);
+        let focused = el
+            .CachedHasKeyboardFocus()
+            .map(|b| b.as_bool())
+            .unwrap_or(false);
+
+        Some(UiElementNode {
+            ref_id,
+            role: role.to_string(),
+            name: if name.is_empty() {
+                format!("({})", role)
+            } else {
+                name
+            },
+            value: None,
+            screen_x: rect.left + width / 2,
+            screen_y: rect.top + height / 2,
+            width,
+            height,
+            enabled,
+            focused,
+        })
+    }
+
+    // Prefetch all 6 inspected properties for every direct Control View child in a single
+    // cross-process COM round-trip per container node via `BuildUpdatedCache` + `GetCachedChildren`.
+    // Setting `TreeFilter = ControlViewCondition` ensures exact parity with `ControlViewWalker`
+    // (never missing controls nested under non-control raw wrappers in WPF/WinUI/Win32).
+    let control_view_cond = uia.ControlViewCondition().ok();
+
+    let children_cache_req: IUIAutomationCacheRequest = uia
+        .CreateCacheRequest()
+        .map_err(|e| format!("Failed to create UIA cache request: {}", e))?;
+    let _ = children_cache_req.SetTreeScope(TreeScope_Children);
+    let _ = children_cache_req.SetAutomationElementMode(AutomationElementMode_Full);
+    if let Some(ref cond) = control_view_cond {
+        let _ = children_cache_req.SetTreeFilter(cond);
+    }
+
+    // Separate element-scoped cache request used only if a legacy provider rejects
+    // `BuildUpdatedCache` and we fall back to cached `ControlViewWalker` hops.
+    let elem_cache_req: IUIAutomationCacheRequest = uia
+        .CreateCacheRequest()
+        .map_err(|e| format!("Failed to create UIA fallback cache request: {}", e))?;
+    let _ = elem_cache_req.SetTreeScope(TreeScope_Element);
+    let _ = elem_cache_req.SetAutomationElementMode(AutomationElementMode_Full);
+
+    for prop_id in [
+        UIA_ControlTypePropertyId,
+        UIA_IsOffscreenPropertyId,
+        UIA_BoundingRectanglePropertyId,
+        UIA_NamePropertyId,
+        UIA_IsEnabledPropertyId,
+        UIA_HasKeyboardFocusPropertyId,
+    ] {
+        let _ = children_cache_req.AddProperty(prop_id);
+        let _ = elem_cache_req.AddProperty(prop_id);
+    }
+
+    let mut fallback_walker: Option<IUIAutomationTreeWalker> = None;
+
+    let mut elements: Vec<UiElementNode> = Vec::with_capacity(max_elements);
+    let mut queue: VecDeque<(IUIAutomationElement, usize)> = VecDeque::new();
+    queue.push_back((root, 0));
+
+    const MAX_DEPTH: usize = 8;
+    const MAX_VISITED: usize = 600;
+    const MAX_SIBLINGS_PER_NODE: usize = 48;
+    let mut visited = 1usize;
+
+    while let Some((el, depth)) = queue.pop_front() {
+        if elements.len() >= max_elements || visited >= MAX_VISITED {
+            break;
+        }
+        if depth >= MAX_DEPTH {
+            continue;
+        }
+
+        let next_depth = depth + 1;
+        let mut inspect_child = |child: &IUIAutomationElement| -> bool {
+            if elements.len() >= max_elements || visited >= MAX_VISITED {
+                return false;
+            }
+            visited += 1;
+
+            let ctrl_type = child.CachedControlType().unwrap_or_default();
+            if let Some(node) = extract_cached_node(child, ctrl_type, elements.len() + 1) {
+                elements.push(node);
+            }
+
+            // Avoid descending into guaranteed leaf controls or past MAX_DEPTH.
+            if next_depth < MAX_DEPTH
+                && elements.len() < max_elements
+                && visited < MAX_VISITED
+                && !is_windows_leaf_control_type(ctrl_type)
+            {
+                queue.push_back((child.clone(), next_depth));
+            }
+
+            elements.len() < max_elements && visited < MAX_VISITED
+        };
+
+        // Fast path: materialize all direct Control View children and their 6 cached properties
+        // in a single cross-process COM RPC per container node.
+        if let Ok(updated) = el.BuildUpdatedCache(&children_cache_req) {
+            if let Ok(children) = updated.GetCachedChildren() {
+                let count = children.Length().unwrap_or(0).max(0) as usize;
+                let limit = count.min(MAX_SIBLINGS_PER_NODE);
+                for idx in 0..limit {
+                    let Ok(child) = children.GetElement(idx as i32) else {
+                        continue;
+                    };
+                    if !inspect_child(&child) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+
+        // Fallback path for providers where BuildUpdatedCache is unsupported:
+        // lazily acquire ControlViewWalker and still fetch all 6 properties via cache.
+        if fallback_walker.is_none() {
+            fallback_walker = uia.ControlViewWalker().ok();
+        }
+        if let Some(ref walker) = fallback_walker {
+            if let Ok(mut child) = walker.GetFirstChildElementBuildCache(&el, &elem_cache_req) {
+                let mut siblings = 0usize;
+                loop {
+                    let keep_going = inspect_child(&child);
+                    siblings += 1;
+                    if !keep_going || siblings >= MAX_SIBLINGS_PER_NODE {
+                        break;
+                    }
+                    match walker.GetNextSiblingElementBuildCache(&child, &elem_cache_req) {
+                        Ok(next) => child = next,
+                        Err(_) => break,
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(elements)
 }
 
 // ── macOS Accessibility Implementation ───────────────────────────────────────
@@ -576,5 +715,34 @@ mod tests {
         let text = format_accessibility_for_llm(&snap, Some(&tf));
         assert!(text.contains("Active Window: \"Notepad\""));
         assert!(text.contains("[1] Button \"Save\" @(640, 360) [focused]"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_uia_control_type_classification_keeps_containers_traversable() {
+        use windows::Win32::UI::Accessibility::{
+            UIA_ButtonControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+            UIA_GroupControlTypeId, UIA_ImageControlTypeId, UIA_ListItemControlTypeId,
+            UIA_PaneControlTypeId, UIA_SliderControlTypeId, UIA_TabItemControlTypeId,
+            UIA_TextControlTypeId,
+        };
+
+        assert_eq!(windows_control_type_role(UIA_ButtonControlTypeId), Some("Button"));
+        assert_eq!(windows_control_type_role(UIA_TextControlTypeId), Some("Text"));
+        assert_eq!(windows_control_type_role(UIA_PaneControlTypeId), None);
+
+        // Leaf controls must not be expanded into child RPCs
+        assert!(is_windows_leaf_control_type(UIA_TextControlTypeId));
+        assert!(is_windows_leaf_control_type(UIA_ImageControlTypeId));
+        assert!(is_windows_leaf_control_type(UIA_SliderControlTypeId));
+
+        // Container / composite controls must remain traversable (e.g. tabs with close buttons)
+        assert!(!is_windows_leaf_control_type(UIA_PaneControlTypeId));
+        assert!(!is_windows_leaf_control_type(UIA_GroupControlTypeId));
+        assert!(!is_windows_leaf_control_type(UIA_TabItemControlTypeId));
+        assert!(!is_windows_leaf_control_type(UIA_ListItemControlTypeId));
+        assert!(!is_windows_leaf_control_type(UIA_DocumentControlTypeId));
+        assert!(!is_windows_leaf_control_type(UIA_ButtonControlTypeId));
+        assert!(!is_windows_leaf_control_type(UIA_EditControlTypeId));
     }
 }

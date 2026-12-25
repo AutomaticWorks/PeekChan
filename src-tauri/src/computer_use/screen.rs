@@ -3,7 +3,6 @@ use std::io::Cursor;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
-use image::imageops::{resize, FilterType};
 use image::ExtendedColorType;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
@@ -145,15 +144,20 @@ pub fn capture_active_monitor(
     let (target_w, target_h) =
         compute_downscaled_dimensions(capture_width, capture_height, max_edge);
 
-    // Resize directly on the RGBA buffer when downscaling (fewer intermediate wrappers)
-    // and pack RGBA -> RGB in a single contiguous pass for JPEG encoding.
-    let resized_rgba = if target_w != capture_width || target_h != capture_height {
-        resize(&rgba, target_w, target_h, FilterType::Triangle)
+    // Fuse RGBA -> RGB channel stripping directly into fixed-point triangle downscaling so we
+    // skip alpha filtering, avoid multi-megabyte intermediate RGBA buffers, and eliminate a
+    // second full-frame RGBA -> RGB copy pass before JPEG encoding.
+    let rgb_bytes = if target_w != capture_width || target_h != capture_height {
+        downscale_rgba_to_rgb(
+            rgba.as_raw(),
+            capture_width as usize,
+            capture_height as usize,
+            target_w as usize,
+            target_h as usize,
+        )
     } else {
-        rgba
+        pack_rgba_to_rgb(rgba.as_raw())
     };
-
-    let rgb_bytes = pack_rgba_to_rgb(resized_rgba.as_raw());
     let mut jpeg_buf: Vec<u8> = Vec::with_capacity((target_w * target_h / 4) as usize);
     {
         let mut encoder =
@@ -225,6 +229,282 @@ fn pack_rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
         rgb.extend_from_slice(&[r, g, b]);
     }
     rgb
+}
+
+const RESIZE_WEIGHT_SHIFT: u32 = 15;
+const RESIZE_WEIGHT_SCALE: u32 = 1 << RESIZE_WEIGHT_SHIFT;
+const RESIZE_HALF_WEIGHT: u32 = 1 << (RESIZE_WEIGHT_SHIFT - 1);
+
+struct TriangleAxisPlan {
+    /// Per output coordinate: `(first_src_index, weight_offset, tap_count)`.
+    spans: Vec<(usize, usize, usize)>,
+    /// Contiguous normalized 15-bit fixed-point tap weights (each span sums to `RESIZE_WEIGHT_SCALE`).
+    weights: Vec<u32>,
+    max_taps: usize,
+}
+
+impl TriangleAxisPlan {
+    fn build(src_len: usize, dst_len: usize) -> Self {
+        let ratio = src_len as f64 / dst_len as f64;
+        let support = ratio.max(1.0);
+        let inv_support = 1.0 / support;
+
+        let approx_taps = ((support * 2.0).ceil() as usize + 2).max(2);
+        let mut spans = Vec::with_capacity(dst_len);
+        let mut weights = Vec::with_capacity(dst_len * approx_taps);
+        let mut max_taps = 1usize;
+        let mut raw_weights = Vec::with_capacity(approx_taps);
+        let mut quantized = Vec::with_capacity(approx_taps);
+
+        for d in 0..dst_len {
+            let center = (d as f64 + 0.5) * ratio - 0.5;
+            let left = (center - support).ceil().max(0.0) as usize;
+            let right = (center + support)
+                .floor()
+                .min((src_len - 1) as f64)
+                .max(left as f64) as usize;
+
+            raw_weights.clear();
+            let mut w_sum = 0.0_f64;
+            for s in left..=right {
+                let dist = ((s as f64) - center).abs() * inv_support;
+                let w = (1.0 - dist).max(0.0);
+                raw_weights.push(w);
+                w_sum += w;
+            }
+
+            if w_sum <= 0.0 {
+                let nearest = center.round().clamp(0.0, (src_len - 1) as f64) as usize;
+                let offset = weights.len();
+                weights.push(RESIZE_WEIGHT_SCALE);
+                spans.push((nearest, offset, 1));
+                continue;
+            }
+
+            quantized.clear();
+            let mut sum_q: i64 = 0;
+            let mut max_idx = 0usize;
+            let mut max_w = -1.0_f64;
+            let norm = RESIZE_WEIGHT_SCALE as f64 / w_sum;
+
+            for (i, &w) in raw_weights.iter().enumerate() {
+                let q = (w * norm).round() as u32;
+                quantized.push(q);
+                sum_q += q as i64;
+                if w > max_w {
+                    max_w = w;
+                    max_idx = i;
+                }
+            }
+
+            let diff = RESIZE_WEIGHT_SCALE as i64 - sum_q;
+            if diff > 0 {
+                quantized[max_idx] += diff as u32;
+            } else if diff < 0 {
+                let mut excess = (-diff) as u32;
+                let take = excess.min(quantized[max_idx]);
+                quantized[max_idx] -= take;
+                excess -= take;
+                for q in &mut quantized {
+                    if excess == 0 {
+                        break;
+                    }
+                    let d_take = excess.min(*q);
+                    *q -= d_take;
+                    excess -= d_take;
+                }
+            }
+
+            // Trim zero-weight boundary taps to minimize inner-loop work without altering output.
+            let mut first_nz = 0usize;
+            while first_nz + 1 < quantized.len() && quantized[first_nz] == 0 {
+                first_nz += 1;
+            }
+            let mut last_nz = quantized.len() - 1;
+            while last_nz > first_nz && quantized[last_nz] == 0 {
+                last_nz -= 1;
+            }
+
+            let trimmed = &quantized[first_nz..=last_nz];
+            let offset = weights.len();
+            weights.extend_from_slice(trimmed);
+            let tap_count = trimmed.len();
+            max_taps = max_taps.max(tap_count);
+            spans.push((left + first_nz, offset, tap_count));
+        }
+
+        Self {
+            spans,
+            weights,
+            max_taps,
+        }
+    }
+}
+
+/// Resizes an RGBA8 image into a tightly-packed RGB8 buffer using a separable fixed-point
+/// Triangle (tent) filter with an L1/L2-resident ring buffer of horizontally-filtered rows.
+///
+/// Skipping alpha filtering, streaming intermediate rows through a tiny ring buffer
+/// (~15–35 KB per worker instead of ~11+ MB at 4K), and parallelizing large frames across
+/// horizontal row bands cuts both latency and memory traffic before JPEG encoding.
+pub(crate) fn downscale_rgba_to_rgb(
+    rgba: &[u8],
+    src_w: usize,
+    src_h: usize,
+    dst_w: usize,
+    dst_h: usize,
+) -> Vec<u8> {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return Vec::new();
+    }
+    let Some(expected_rgba_len) = src_w.checked_mul(src_h).and_then(|n| n.checked_mul(4)) else {
+        return Vec::new();
+    };
+    if rgba.len() < expected_rgba_len {
+        return Vec::new();
+    }
+    if src_w == dst_w && src_h == dst_h {
+        return pack_rgba_to_rgb(&rgba[..expected_rgba_len]);
+    }
+
+    let x_plan = TriangleAxisPlan::build(src_w, dst_w);
+    let y_plan = TriangleAxisPlan::build(src_h, dst_h);
+
+    let dst_row_bytes = dst_w * 3;
+    let mut output = vec![0u8; dst_row_bytes * dst_h];
+
+    let src_pixels_total = src_w * src_h;
+    let worker_count = if src_pixels_total >= 512 * 512 && dst_h >= 64 {
+        std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 8))
+            .unwrap_or(1)
+            .min(dst_h / 32)
+            .max(1)
+    } else {
+        1
+    };
+
+    if worker_count <= 1 {
+        downscale_band_rgba_to_rgb(
+            rgba,
+            src_w,
+            dst_w,
+            &x_plan,
+            &y_plan,
+            0..dst_h,
+            &mut output,
+        );
+    } else {
+        let rows_per_band = dst_h.div_ceil(worker_count);
+        let bytes_per_band = rows_per_band * dst_row_bytes;
+        let x_plan_ref = &x_plan;
+        let y_plan_ref = &y_plan;
+
+        std::thread::scope(|scope| {
+            for (band_idx, out_chunk) in output.chunks_mut(bytes_per_band).enumerate() {
+                let dy_start = band_idx * rows_per_band;
+                let band_rows = out_chunk.len() / dst_row_bytes;
+                let dy_end = dy_start + band_rows;
+                scope.spawn(move || {
+                    downscale_band_rgba_to_rgb(
+                        rgba,
+                        src_w,
+                        dst_w,
+                        x_plan_ref,
+                        y_plan_ref,
+                        dy_start..dy_end,
+                        out_chunk,
+                    );
+                });
+            }
+        });
+    }
+
+    output
+}
+
+fn downscale_band_rgba_to_rgb(
+    rgba: &[u8],
+    src_w: usize,
+    dst_w: usize,
+    x_plan: &TriangleAxisPlan,
+    y_plan: &TriangleAxisPlan,
+    dy_range: std::ops::Range<usize>,
+    out_band: &mut [u8],
+) {
+    if dy_range.is_empty() {
+        return;
+    }
+
+    let src_row_bytes = src_w * 4;
+    let dst_row_bytes = dst_w * 3;
+    let ring_cap = y_plan.max_taps.max(1);
+    let mut ring: Vec<Vec<u8>> = (0..ring_cap).map(|_| vec![0u8; dst_row_bytes]).collect();
+    let mut row_acc = vec![0u32; dst_row_bytes];
+
+    let mut next_src_row = y_plan.spans[dy_range.start].0;
+
+    for (local_dy, dy) in dy_range.enumerate() {
+        let (y_start, y_off, y_len) = y_plan.spans[dy];
+        if next_src_row < y_start {
+            next_src_row = y_start;
+        }
+        let y_end = y_start + y_len;
+
+        // Horizontally downscale any newly required source rows directly from RGBA -> RGB.
+        while next_src_row < y_end {
+            let src_row = &rgba[next_src_row * src_row_bytes..(next_src_row + 1) * src_row_bytes];
+            let (src_rgba, _) = src_row.as_chunks::<4>();
+            let ring_row = &mut ring[next_src_row % ring_cap];
+            let (dst_pixels, _) = ring_row.as_chunks_mut::<3>();
+
+            if src_w == dst_w {
+                for (&[r, g, b, _], dst_px) in src_rgba.iter().zip(dst_pixels.iter_mut()) {
+                    *dst_px = [r, g, b];
+                }
+            } else {
+                for (&(x_start, x_off, x_len), dst_px) in
+                    x_plan.spans.iter().zip(dst_pixels.iter_mut())
+                {
+                    let mut r = RESIZE_HALF_WEIGHT;
+                    let mut g = RESIZE_HALF_WEIGHT;
+                    let mut b = RESIZE_HALF_WEIGHT;
+                    let src_slice = &src_rgba[x_start..x_start + x_len];
+                    let w_slice = &x_plan.weights[x_off..x_off + x_len];
+                    for (&[sr, sg, sb, _], &wx) in src_slice.iter().zip(w_slice.iter()) {
+                        r += (sr as u32) * wx;
+                        g += (sg as u32) * wx;
+                        b += (sb as u32) * wx;
+                    }
+                    *dst_px = [
+                        (r >> RESIZE_WEIGHT_SHIFT) as u8,
+                        (g >> RESIZE_WEIGHT_SHIFT) as u8,
+                        (b >> RESIZE_WEIGHT_SHIFT) as u8,
+                    ];
+                }
+            }
+
+            next_src_row += 1;
+        }
+
+        // Vertically blend cached RGB rows into the output row (contiguous SIMD-friendly loop).
+        let dst_row = &mut out_band[local_dy * dst_row_bytes..(local_dy + 1) * dst_row_bytes];
+        let v_weights = &y_plan.weights[y_off..y_off + y_len];
+        if v_weights.len() == 1 {
+            dst_row.copy_from_slice(&ring[y_start % ring_cap]);
+        } else {
+            row_acc.fill(RESIZE_HALF_WEIGHT);
+            for (tap_idx, &wy) in v_weights.iter().enumerate() {
+                let cached_row = &ring[(y_start + tap_idx) % ring_cap];
+                for (acc, &px) in row_acc.iter_mut().zip(cached_row.iter()) {
+                    *acc += (px as u32) * wy;
+                }
+            }
+            for (dst, &acc) in dst_row.iter_mut().zip(row_acc.iter()) {
+                *dst = (acc >> RESIZE_WEIGHT_SHIFT) as u8;
+            }
+        }
+    }
 }
 
 fn select_target_monitor(cursor_hint: Option<(i32, i32)>) -> Result<Monitor, String> {
@@ -412,5 +692,94 @@ mod tests {
         let rgba = [10u8, 20, 30, 255, 40, 50, 60, 128];
         let rgb = pack_rgba_to_rgb(&rgba);
         assert_eq!(rgb, vec![10, 20, 30, 40, 50, 60]);
+    }
+
+    #[test]
+    fn downscale_rgba_to_rgb_matches_reference_triangle_filter() {
+        use image::imageops::{resize, FilterType};
+        use image::RgbaImage;
+
+        let cases = [
+            (320u32, 180u32, 213u32, 120u32),
+            (600, 400, 200, 133),
+            (1920, 1080, 1280, 720), // exercises multi-threaded horizontal band path
+            (144, 90, 128, 80),
+            (111, 73, 55, 37),
+            (100, 50, 100, 25),
+            (100, 50, 50, 50),
+            (64, 64, 64, 64),
+        ];
+
+        for (sw, sh, dw, dh) in cases {
+            let mut img = RgbaImage::new(sw, sh);
+            for (x, y, px) in img.enumerate_pixels_mut() {
+                let r = ((x * 7 + y * 3) % 256) as u8;
+                let g = ((x * 2 + y * 11 + ((x ^ y) & 15) * 8) % 256) as u8;
+                let b = ((255_u32.saturating_sub(x % 256) + y * 5) % 256) as u8;
+                let a = ((x + y) % 256) as u8; // varying alpha must be ignored cleanly
+                *px = image::Rgba([r, g, b, a]);
+            }
+
+            let reference_rgba = resize(&img, dw, dh, FilterType::Triangle);
+            let reference_rgb = pack_rgba_to_rgb(reference_rgba.as_raw());
+            let fast_rgb = downscale_rgba_to_rgb(
+                img.as_raw(),
+                sw as usize,
+                sh as usize,
+                dw as usize,
+                dh as usize,
+            );
+
+            assert_eq!(
+                fast_rgb.len(),
+                reference_rgb.len(),
+                "length mismatch for {}x{} -> {}x{}",
+                sw,
+                sh,
+                dw,
+                dh
+            );
+
+            let max_diff = fast_rgb
+                .iter()
+                .zip(reference_rgb.iter())
+                .map(|(&a, &b)| a.abs_diff(b))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_diff <= 1,
+                "max channel diff {} exceeded 1 for {}x{} -> {}x{}",
+                max_diff,
+                sw,
+                sh,
+                dw,
+                dh
+            );
+        }
+    }
+
+    #[test]
+    fn downscale_rgba_to_rgb_preserves_solid_colors_and_handles_edge_cases() {
+        for color in [[0u8, 0, 0, 255], [127, 64, 200, 128], [255, 255, 255, 0]] {
+            let mut rgba = Vec::with_capacity(97 * 53 * 4);
+            for _ in 0..(97 * 53) {
+                rgba.extend_from_slice(&color);
+            }
+            let out = downscale_rgba_to_rgb(&rgba, 97, 53, 32, 18);
+            assert_eq!(out.len(), 32 * 18 * 3);
+            let (pixels, rem) = out.as_chunks::<3>();
+            assert!(rem.is_empty());
+            for px in pixels {
+                assert_eq!(px, &color[..3]);
+            }
+        }
+
+        // Degenerate / malformed inputs return empty without panicking
+        assert!(downscale_rgba_to_rgb(&[], 0, 10, 5, 5).is_empty());
+        assert!(downscale_rgba_to_rgb(&[1, 2, 3, 4], 10, 10, 5, 5).is_empty());
+        assert_eq!(
+            downscale_rgba_to_rgb(&[12, 34, 56, 255], 1, 1, 1, 1),
+            vec![12, 34, 56]
+        );
     }
 }
