@@ -33,6 +33,31 @@ export const MiniChatInput = memo(function MiniChatInput({
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const micBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pointerActiveRef = useRef(false);
+  const keyActiveRef = useRef(false);
+  const onTalkPointerUpRef = useRef(onTalkPointerUp);
+
+  useEffect(() => {
+    onTalkPointerUpRef.current = onTalkPointerUp;
+  }, [onTalkPointerUp]);
+
+  useEffect(() => {
+    if (!showMicButton && (pointerActiveRef.current || keyActiveRef.current)) {
+      pointerActiveRef.current = false;
+      keyActiveRef.current = false;
+      onTalkPointerUpRef.current();
+    }
+  }, [showMicButton]);
+
+  useEffect(() => {
+    return () => {
+      if (pointerActiveRef.current || keyActiveRef.current) {
+        pointerActiveRef.current = false;
+        keyActiveRef.current = false;
+        onTalkPointerUpRef.current();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -64,7 +89,8 @@ export const MiniChatInput = memo(function MiniChatInput({
         } else {
           unlisten = fn;
         }
-      });
+      })
+      .catch(() => {});
 
     return () => {
       disposed = true;
@@ -80,6 +106,60 @@ export const MiniChatInput = memo(function MiniChatInput({
     if (!trimmed) return;
     onSubmit(trimmed);
     setValue("");
+  };
+
+  const micLabel = listening
+    ? "Release or click to transcribe"
+    : vadActive
+      ? "Stop hands-free listening"
+      : `Hold/click to talk (or press ${pttShortcut})`;
+
+  const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.stopPropagation();
+    pointerActiveRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic or unsupported pointer capture
+    }
+    onTalkPointerDown();
+  };
+
+  const releaseMicPointer = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!pointerActiveRef.current) return;
+    e.stopPropagation();
+    pointerActiveRef.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture already released
+      }
+    }
+    onTalkPointerUp();
+  };
+
+  const handleMicKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if ((e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+    e.preventDefault();
+    e.stopPropagation();
+    keyActiveRef.current = true;
+    onTalkPointerDown();
+  };
+
+  const handleMicKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if ((e.key !== "Enter" && e.key !== " ") || !keyActiveRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    keyActiveRef.current = false;
+    onTalkPointerUp();
+  };
+
+  const handleMicBlur = () => {
+    if (!keyActiveRef.current) return;
+    keyActiveRef.current = false;
+    onTalkPointerUp();
   };
 
   return (
@@ -98,19 +178,16 @@ export const MiniChatInput = memo(function MiniChatInput({
         <button
           ref={micBtnRef}
           type="button"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-            onTalkPointerDown();
-          }}
-          onPointerUp={(e) => {
-            e.stopPropagation();
-            onTalkPointerUp();
-          }}
-          title={
-            listening
-              ? "Release or click to transcribe"
-              : `Hold/click to talk (or press ${pttShortcut})`
-          }
+          onPointerDown={handleMicPointerDown}
+          onPointerUp={releaseMicPointer}
+          onPointerCancel={releaseMicPointer}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={handleMicKeyDown}
+          onKeyUp={handleMicKeyUp}
+          onBlur={handleMicBlur}
+          title={micLabel}
+          aria-label={micLabel}
+          aria-pressed={listening || vadActive}
           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition ${
             listening
               ? "bg-rose-500 text-white"
@@ -131,6 +208,7 @@ export const MiniChatInput = memo(function MiniChatInput({
         onKeyDown={(e) => {
           if (e.key === "Escape") onClose();
         }}
+        aria-label="Message PeekChan"
         placeholder={streaming ? "Type to interrupt PeekChan..." : placeholder}
         className="min-w-0 flex-1 bg-transparent text-xs text-slate-100 placeholder-slate-400 outline-none"
       />
@@ -140,6 +218,7 @@ export const MiniChatInput = memo(function MiniChatInput({
           type="button"
           onClick={onAbort}
           title="Stop response"
+          aria-label="Stop response"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-rose-500 text-white transition hover:bg-rose-400"
         >
           <Square className="h-3 w-3 fill-current" />
@@ -148,6 +227,8 @@ export const MiniChatInput = memo(function MiniChatInput({
         <button
           type="submit"
           disabled={!value.trim()}
+          title="Send message"
+          aria-label="Send message"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-sky-500 text-white transition hover:bg-sky-400 disabled:opacity-40"
         >
           <Send className="h-3.5 w-3.5" />
@@ -158,6 +239,7 @@ export const MiniChatInput = memo(function MiniChatInput({
         type="button"
         onClick={onClose}
         title="Close input"
+        aria-label="Close chat input"
         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-200"
       >
         <X className="h-3.5 w-3.5" />
