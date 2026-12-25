@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -42,37 +42,88 @@ export function HistoryPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const chatSeqRef = useRef(0);
+  const auditSeqRef = useRef(0);
+  const confirmTimerRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  const clearConfirmTimer = useCallback(() => {
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearConfirmTimer();
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, [clearConfirmTimer]);
+
+  const refreshChat = useCallback(async () => {
+    const seq = ++chatSeqRef.current;
+    const chatList = await tauriClient.getChatHistory();
+    if (mountedRef.current && seq === chatSeqRef.current) {
+      setEntries(chatList);
+    }
+  }, []);
+
+  const refreshAudit = useCallback(async () => {
+    const seq = ++auditSeqRef.current;
+    const auditList = await tauriClient.getActionAuditLog();
+    if (mountedRef.current && seq === auditSeqRef.current) {
+      setAuditEntries(auditList);
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
-      const [chatList, auditList] = await Promise.all([
-        tauriClient.getChatHistory(),
-        tauriClient.getActionAuditLog(),
-      ]);
-      setEntries(chatList);
-      setAuditEntries(auditList);
+      await Promise.all([refreshChat(), refreshAudit()]);
     } catch (err) {
-      pushToast(`Failed to load history: ${String(err)}`, "error");
+      if (mountedRef.current) {
+        pushToast(`Failed to load history: ${String(err)}`, "error");
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+      }
     }
-  }, [pushToast]);
+  }, [pushToast, refreshAudit, refreshChat]);
 
   useEffect(() => {
     void loadAll();
+    let disposed = false;
     const unlisteners: Array<() => void> = [];
-    void Promise.all([
+    void Promise.allSettled([
       tauriClient.onHistoryUpdated(() => {
-        void tauriClient.getChatHistory().then(setEntries).catch(() => {});
+        void refreshChat().catch(() => {});
       }),
       tauriClient.onAuditLogUpdated(() => {
-        void tauriClient.getActionAuditLog().then(setAuditEntries).catch(() => {});
+        void refreshAudit().catch(() => {});
       }),
-    ]).then((fns) => unlisteners.push(...fns));
+    ]).then((results) => {
+      const fns = results
+        .filter((r): r is PromiseFulfilledResult<() => void> => r.status === "fulfilled")
+        .map((r) => r.value);
+      if (disposed) {
+        fns.forEach((fn) => fn());
+      } else {
+        unlisteners.push(...fns);
+      }
+    });
 
     return () => {
+      disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [loadAll]);
+  }, [loadAll, refreshAudit, refreshChat]);
 
   useEffect(() => {
     setVisibleLimit(HISTORY_PAGE_SIZE);
@@ -112,15 +163,21 @@ export function HistoryPage() {
 
     if (!confirmClear) {
       setConfirmClear(true);
-      window.setTimeout(() => setConfirmClear(false), 3800);
+      clearConfirmTimer();
+      confirmTimerRef.current = window.setTimeout(() => {
+        confirmTimerRef.current = null;
+        if (mountedRef.current) setConfirmClear(false);
+      }, 3800);
       return;
     }
+    clearConfirmTimer();
     setConfirmClear(false);
 
     if (subTab === "chat") {
       try {
         await tauriClient.clearChatHistory();
-        setEntries([]);
+        chatSeqRef.current++;
+        if (mountedRef.current) setEntries([]);
         pushToast("Conversation history cleared", "info");
       } catch (err) {
         pushToast(`Failed to clear history: ${String(err)}`, "error");
@@ -128,7 +185,8 @@ export function HistoryPage() {
     } else {
       try {
         await tauriClient.clearActionAuditLog();
-        setAuditEntries([]);
+        auditSeqRef.current++;
+        if (mountedRef.current) setAuditEntries([]);
         pushToast("Action audit log cleared", "info");
       } catch (err) {
         pushToast(`Failed to clear audit log: ${String(err)}`, "error");
@@ -139,8 +197,17 @@ export function HistoryPage() {
   const handleCopyMessage = async (id: string, text: string) => {
     try {
       await navigator.clipboard.writeText(text);
+      if (!mountedRef.current) return;
       setCopiedId(id);
-      window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        if (mountedRef.current) {
+          setCopiedId((prev) => (prev === id ? null : prev));
+        }
+      }, 1500);
     } catch {
       pushToast("Could not access clipboard", "warning");
     }
@@ -240,6 +307,7 @@ export function HistoryPage() {
         <button
           type="button"
           onClick={() => {
+            clearConfirmTimer();
             setSubTab("chat");
             setConfirmClear(false);
           }}
@@ -258,6 +326,7 @@ export function HistoryPage() {
         <button
           type="button"
           onClick={() => {
+            clearConfirmTimer();
             setSubTab("audit");
             setConfirmClear(false);
           }}
@@ -352,6 +421,7 @@ export function HistoryPage() {
                         type="button"
                         onClick={() => void handleCopyMessage(entry.id, entry.text)}
                         title="Copy message"
+                        aria-label="Copy message"
                         className={`rounded-md p-1 transition ${
                           isDark
                             ? "text-slate-500 hover:bg-slate-800 hover:text-sky-300"
