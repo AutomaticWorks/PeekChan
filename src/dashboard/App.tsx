@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useShallow } from "zustand/react/shallow";
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Brain,
   CheckCircle2,
   History,
@@ -11,6 +12,7 @@ import {
   Mic,
   Moon,
   Play,
+  RefreshCw,
   RotateCcw,
   Shield,
   Sparkles,
@@ -21,7 +23,8 @@ import {
 } from "lucide-react";
 import { useDashboardStore } from "../shared/store";
 import { tauriClient, toAssetUrl } from "../shared/tauriClient";
-import type { DashboardTab } from "../shared/types";
+import type { DashboardTab, UpdateCheckResult } from "../shared/types";
+import { UpdateModal } from "./components/UpdateModal";
 import { HomePage } from "./pages/HomePage";
 
 // Code-split secondary dashboard tabs so startup loads only HomePage + core shell
@@ -94,6 +97,27 @@ export function App() {
       pushToast: s.pushToast,
     })),
   );
+
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void tauriClient
+      .getAppVersion()
+      .then((ver) => {
+        if (mountedRef.current && ver) {
+          setAppVersion(ver);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     void bootstrap();
@@ -220,6 +244,32 @@ export function App() {
     }
   };
 
+  const handleCheckForUpdates = async () => {
+    if (checkingUpdates) return;
+    setCheckingUpdates(true);
+    try {
+      const result = await tauriClient.checkForUpdates();
+      if (!mountedRef.current) return;
+      if (result.current_version) {
+        setAppVersion(result.current_version);
+      }
+      if (result.update_available) {
+        setAvailableUpdate(result);
+        setUpdateModalOpen(true);
+      } else {
+        setAvailableUpdate(null);
+        pushToast(`PeekChan v${result.current_version} is up to date.`, "success");
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      pushToast(`Update check failed: ${String(err)}`, "error");
+    } finally {
+      if (mountedRef.current) {
+        setCheckingUpdates(false);
+      }
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center bg-canvas text-ink">
@@ -328,8 +378,8 @@ export function App() {
           })}
         </nav>
 
-        {/* Bottom Quick Launch & Theme Toggle */}
-        <div className="space-y-2.5 border-t border-line p-3">
+        {/* Bottom Quick Launch, Updates & Theme Toggle */}
+        <div className="space-y-2 border-t border-line p-3">
           <button
             type="button"
             onClick={handleStartPeekChan}
@@ -339,8 +389,45 @@ export function App() {
             <span>{overlayVisible ? "Focus PeekChan" : "Start PeekChan"}</span>
           </button>
 
-          <div className="flex items-center justify-between px-0.5">
-            <span className="font-mono text-[11px] text-ink-muted">v0.1.0</span>
+          {availableUpdate?.update_available ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft px-2.5 py-1.5 text-xs font-medium text-accent-text transition hover:bg-accent hover:text-accent-fg"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Update v{availableUpdate.latest_version}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCheckForUpdates()}
+                disabled={checkingUpdates}
+                title="Re-check for updates"
+                aria-label="Re-check for updates"
+                className="flex shrink-0 items-center justify-center rounded-lg border border-line bg-surface p-1.5 text-ink-secondary transition hover:border-line-strong hover:bg-surface-hover hover:text-ink disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${checkingUpdates ? "animate-spin text-accent-text" : ""}`}
+                />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleCheckForUpdates()}
+              disabled={checkingUpdates}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:border-line-strong hover:bg-surface-hover hover:text-ink disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 shrink-0 ${checkingUpdates ? "animate-spin text-accent-text" : ""}`}
+              />
+              <span>{checkingUpdates ? "Checking..." : "Check for Updates"}</span>
+            </button>
+          )}
+
+          <div className="flex items-center justify-between px-0.5 pt-0.5">
+            <span className="font-mono text-[11px] text-ink-muted">v{appVersion}</span>
             <button
               type="button"
               onClick={() =>
@@ -445,6 +532,18 @@ export function App() {
               );
             })}
           </div>
+        )}
+        {/* Update Available Prompt Modal */}
+        {updateModalOpen && availableUpdate && (
+          <UpdateModal
+            update={availableUpdate}
+            onLater={() => setUpdateModalOpen(false)}
+            onCompleted={(outcome) => {
+              setUpdateModalOpen(false);
+              pushToast(outcome.message, "success");
+            }}
+            onToast={pushToast}
+          />
         )}
       </main>
     </div>

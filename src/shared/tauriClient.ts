@@ -35,6 +35,9 @@ import type {
   TtsModelCatalogEntry,
   TtsStatusInfo,
   TtsTestResult,
+  UpdateCheckResult,
+  UpdateDownloadProgressPayload,
+  UpdateInstallOutcome,
   VoicevoxSpeakerInfo,
 } from "./types";
 
@@ -243,6 +246,13 @@ export const tauriClient = {
     invoke<DesktopObservationTestResult>("test_desktop_observation"),
   triggerEmergencyStop: () => invoke<void>("trigger_emergency_stop"),
 
+  // App Updates
+  getAppVersion: () => invoke<string>("get_app_version"),
+  checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  installUpdate: () => invoke<UpdateInstallOutcome>("install_update"),
+  cancelUpdateDownload: () => invoke<boolean>("cancel_update_download"),
+  openUpdateReleaseUrl: () => invoke<void>("open_update_release_url"),
+
   // Event Subscriptions
   onConfigUpdated: (cb: (cfg: AppConfig) => void): Promise<UnlistenFn> =>
     listen<AppConfig>("peekchan://config-updated", (e) => cb(e.payload)),
@@ -333,6 +343,12 @@ export const tauriClient = {
     cb: (payload: ClickIndicatorPayload) => void,
   ): Promise<UnlistenFn> =>
     listen<ClickIndicatorPayload>("peekchan://click-indicator", (e) =>
+      cb(e.payload),
+    ),
+  onUpdateProgress: (
+    cb: (payload: UpdateDownloadProgressPayload) => void,
+  ): Promise<UnlistenFn> =>
+    listen<UpdateDownloadProgressPayload>("peekchan://update-progress", (e) =>
       cb(e.payload),
     ),
 };

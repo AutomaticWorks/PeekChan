@@ -22,6 +22,7 @@ use crate::tts::http_tts::{fetch_voicevox_speakers, VoicevoxSpeakerInfo};
 use crate::tts::model_manager::TtsModelCatalogEntry;
 use crate::tts::sherpa::{list_kokoro_voices as sherpa_kokoro_voices, KokoroVoiceInfo};
 use crate::tts::{TtsStatusInfo, TtsTestResult};
+use crate::updater::{UpdateCheckResult, UpdateInstallOutcome, UpdaterManager};
 use crate::windows::{self, OverlayEdgeInfo, OVERLAY_LABEL};
 use crate::{lock_unpoisoned, AppState};
 
@@ -253,6 +254,7 @@ pub fn quit_app(app: AppHandle, state: State<'_, AppState>) {
     state.computer_use.emergency_stop(&app, false);
     state.tts.stop_and_clear(None);
     state.stt.stop_all_capture(None);
+    state.updater.cancel_download();
     app.exit(0);
 }
 
@@ -1109,6 +1111,53 @@ pub fn trigger_emergency_stop(app: AppHandle, state: State<'_, AppState>) {
     state.tts.stop_and_clear(Some(&app));
     state.stt.stop_all_capture(Some(&app));
     let _ = app.emit("peekchan://emergency-stop", "Stopped! Hands off the keyboard!");
+}
+
+// ── App Updates ──────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_app_version() -> String {
+    UpdaterManager::current_version()
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    state: State<'_, AppState>,
+) -> Result<UpdateCheckResult, String> {
+    state.updater.check_for_updates().await
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<UpdateInstallOutcome, String> {
+    let outcome = state.updater.install_update(app.clone()).await?;
+    if outcome.will_exit {
+        state.chat.abort_active();
+        state.computer_use.emergency_stop(&app, false);
+        state.tts.stop_and_clear(None);
+        state.stt.stop_all_capture(None);
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+            app_handle.exit(0);
+        });
+    }
+    Ok(outcome)
+}
+
+#[tauri::command]
+pub fn cancel_update_download(state: State<'_, AppState>) -> bool {
+    state.updater.cancel_download()
+}
+
+#[tauri::command]
+pub fn open_update_release_url(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.updater.open_release_page(&app)
 }
 
 #[cfg(test)]
