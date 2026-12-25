@@ -172,6 +172,8 @@ export function OverlayApp() {
   ]);
 
   useEffect(() => {
+    let disposed = false;
+
     const load = async () => {
       try {
         const [cfg, pack, packs, edgeInfo, sttSt] = await Promise.all([
@@ -181,6 +183,7 @@ export function OverlayApp() {
           tauriClient.getOverlayEdgeInfo(),
           tauriClient.getSttStatus().catch(() => null),
         ]);
+        if (disposed) return;
         setConfig(cfg);
         setActivePack(pack);
         setAllPacks(packs);
@@ -190,14 +193,16 @@ export function OverlayApp() {
           setSttState(sttSt.state);
         }
       } catch (err) {
-        console.error("Failed to initialize overlay:", err);
+        if (!disposed) {
+          console.error("Failed to initialize overlay:", err);
+        }
       }
     };
     void load();
 
     const unlisteners: Array<() => void> = [];
 
-    void Promise.all([
+    void Promise.allSettled([
       tauriClient.onConfigUpdated((cfg) => setConfig(cfg)),
       tauriClient.onCharacterUpdated((pack) => {
         setActivePack(pack);
@@ -206,7 +211,12 @@ export function OverlayApp() {
         );
       }),
       tauriClient.onCharacterListChanged(() => {
-        void tauriClient.listCharacterPacks().then(setAllPacks).catch(() => {});
+        void tauriClient
+          .listCharacterPacks()
+          .then((packs) => {
+            if (!disposed) setAllPacks(packs);
+          })
+          .catch(() => {});
       }),
       tauriClient.onOverlayEdge((e) => setEdge(e)),
       tauriClient.onMoodChanged((moodId) => setCurrentMoodId(moodId)),
@@ -355,29 +365,46 @@ export function OverlayApp() {
           window.clearTimeout(moveSaveTimerRef.current);
         }
         moveSaveTimerRef.current = window.setTimeout(() => {
+          moveSaveTimerRef.current = null;
           void tauriClient
             .saveOverlayPosition()
-            .then((nextEdge) => setEdge(nextEdge))
+            .then((nextEdge) => {
+              if (!disposed) setEdge(nextEdge);
+            })
             .catch(() => {});
         }, 220);
       }),
-    ]).then((fns) => {
-      unlisteners.push(...fns);
+    ]).then((results) => {
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        if (disposed) {
+          result.value();
+        } else {
+          unlisteners.push(result.value);
+        }
+      }
     });
 
     return () => {
+      disposed = true;
       unlisteners.forEach((fn) => fn());
+      unlisteners.length = 0;
+      pendingBubbleTextRef.current = null;
       if (bubbleRafRef.current !== null) {
         window.cancelAnimationFrame(bubbleRafRef.current);
+        bubbleRafRef.current = null;
       }
       if (moveSaveTimerRef.current !== null) {
         window.clearTimeout(moveSaveTimerRef.current);
+        moveSaveTimerRef.current = null;
       }
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
       }
       if (clickBadgeTimerRef.current !== null) {
         window.clearTimeout(clickBadgeTimerRef.current);
+        clickBadgeTimerRef.current = null;
       }
       clearBubbleFade();
     };
