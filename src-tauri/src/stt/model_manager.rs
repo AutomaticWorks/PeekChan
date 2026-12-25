@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bzip2::read::BzDecoder;
-use flate2::read::GzDecoder;
+use bzip2::read::MultiBzDecoder;
+use flate2::read::MultiGzDecoder;
 use futures_util::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -722,14 +722,16 @@ fn hex_lower(bytes: &[u8]) -> String {
 
 fn extract_tar_bz2(archive_path: &Path, dest: &Path) -> io::Result<()> {
     let file = File::open(archive_path)?;
-    let decoder = BzDecoder::new(file);
+    let reader = BufReader::with_capacity(256 * 1024, file);
+    let decoder = MultiBzDecoder::new(reader);
     let mut archive = Archive::new(decoder);
     unpack_tar_safely(&mut archive, dest)
 }
 
 fn extract_tar_gz(archive_path: &Path, dest: &Path) -> io::Result<()> {
     let file = File::open(archive_path)?;
-    let decoder = GzDecoder::new(file);
+    let reader = BufReader::with_capacity(256 * 1024, file);
+    let decoder = MultiGzDecoder::new(reader);
     let mut archive = Archive::new(decoder);
     unpack_tar_safely(&mut archive, dest)
 }
@@ -983,5 +985,77 @@ mod tests {
         assert!(imported.installed);
         assert_eq!(imported.family, SttModelFamily::Whisper);
         assert!(mgr.list_models().iter().any(|m| m.id == imported.id));
+    }
+
+    fn build_sample_stt_tar_bytes() -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        let files: &[(&str, Vec<u8>)] = &[
+            ("sensevoice-small/model.int8.onnx", vec![0xAB; 4096]),
+            ("sensevoice-small/tokens.txt", b"a 0\nb 1\n".to_vec()),
+        ];
+        for (rel_path, content) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, *rel_path, content.as_slice())
+                .unwrap();
+        }
+        builder.into_inner().unwrap()
+    }
+
+    #[test]
+    fn extracts_multistream_tar_bz2_archives_completely() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tar_bytes = build_sample_stt_tar_bytes();
+        let split = tar_bytes.len() / 2;
+
+        // Concatenate two independent bzip2 streams (as produced by pbzip2/lbzip2).
+        let mut combined = Vec::new();
+        for chunk in [&tar_bytes[..split], &tar_bytes[split..]] {
+            let mut enc = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::fast());
+            enc.write_all(chunk).unwrap();
+            combined.extend_from_slice(&enc.finish().unwrap());
+        }
+
+        let archive_path = tmp.path().join("sensevoice.tar.bz2");
+        let extract_dir = tmp.path().join("extracted");
+        fs::write(&archive_path, &combined).unwrap();
+        fs::create_dir_all(&extract_dir).unwrap();
+
+        extract_tar_bz2(&archive_path, &extract_dir).unwrap();
+
+        let root = resolve_stt_model_root(&extract_dir).expect("resolved model root");
+        assert_eq!(detect_stt_model_family(&root), Some(SttModelFamily::SenseVoice));
+        assert_eq!(fs::read(root.join("model.int8.onnx")).unwrap(), vec![0xAB; 4096]);
+        assert_eq!(fs::read(root.join("tokens.txt")).unwrap(), b"a 0\nb 1\n");
+    }
+
+    #[test]
+    fn extracts_multimember_tar_gz_archives_completely() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tar_bytes = build_sample_stt_tar_bytes();
+        let split = tar_bytes.len() / 2;
+
+        // Concatenate two independent gzip members (as produced by pigz).
+        let mut combined = Vec::new();
+        for chunk in [&tar_bytes[..split], &tar_bytes[split..]] {
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            enc.write_all(chunk).unwrap();
+            combined.extend_from_slice(&enc.finish().unwrap());
+        }
+
+        let archive_path = tmp.path().join("sensevoice.tar.gz");
+        let extract_dir = tmp.path().join("extracted");
+        fs::write(&archive_path, &combined).unwrap();
+        fs::create_dir_all(&extract_dir).unwrap();
+
+        extract_tar_gz(&archive_path, &extract_dir).unwrap();
+
+        let root = resolve_stt_model_root(&extract_dir).expect("resolved model root");
+        assert_eq!(detect_stt_model_family(&root), Some(SttModelFamily::SenseVoice));
+        assert_eq!(fs::read(root.join("model.int8.onnx")).unwrap(), vec![0xAB; 4096]);
+        assert_eq!(fs::read(root.join("tokens.txt")).unwrap(), b"a 0\nb 1\n");
     }
 }
