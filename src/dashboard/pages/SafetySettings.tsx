@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   CheckCircle2,
@@ -36,6 +36,7 @@ export function SafetySettings() {
   const [shortcutStatus, setShortcutStatus] =
     useState<ShortcutRegistrationStatus | null>(null);
   const [killDraft, setKillDraft] = useState("");
+  const [maxStepsDraft, setMaxStepsDraft] = useState("");
   const [newAllowedPrefix, setNewAllowedPrefix] = useState("");
   const [newBlockedPattern, setNewBlockedPattern] = useState("");
   const [reregistering, setReregistering] = useState(false);
@@ -43,14 +44,31 @@ export function SafetySettings() {
   const [observationResult, setObservationResult] =
     useState<DesktopObservationTestResult | null>(null);
 
+  const mountedRef = useRef(true);
+  const diagSeqRef = useRef(0);
+  const shortcutSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const refreshDiagnostics = useCallback(async () => {
+    const diagSeq = ++diagSeqRef.current;
+    const shortcutSeq = ++shortcutSeqRef.current;
     try {
       const [perms, shortcuts] = await Promise.all([
         tauriClient.getOsPermissions(),
         tauriClient.getShortcutStatus(),
       ]);
-      setPermissions(perms);
-      setShortcutStatus(shortcuts);
+      if (mountedRef.current && diagSeq === diagSeqRef.current) {
+        setPermissions(perms);
+      }
+      if (mountedRef.current && shortcutSeq === shortcutSeqRef.current) {
+        setShortcutStatus(shortcuts);
+      }
     } catch {
       // Best-effort diagnostics
     }
@@ -58,13 +76,25 @@ export function SafetySettings() {
 
   useEffect(() => {
     void refreshDiagnostics();
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void tauriClient
-      .onShortcutsUpdated((st) => setShortcutStatus(st))
+      .onShortcutsUpdated((st) => {
+        if (!disposed) {
+          shortcutSeqRef.current++;
+          setShortcutStatus(st);
+        }
+      })
       .then((fn) => {
-        unlisten = fn;
-      });
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [refreshDiagnostics]);
@@ -74,6 +104,12 @@ export function SafetySettings() {
       setKillDraft(config.safety.kill_switch_shortcut);
     }
   }, [config?.safety.kill_switch_shortcut]);
+
+  useEffect(() => {
+    if (config) {
+      setMaxStepsDraft(String(config.safety.max_agent_steps));
+    }
+  }, [config?.safety.max_agent_steps]);
 
   if (!config) return null;
   const isDark = config.theme === "dark";
@@ -100,11 +136,28 @@ export function SafetySettings() {
     pushToast(`Saved kill-switch shortcut: ${trimmed}`, "success");
   };
 
+  const commitMaxAgentSteps = (raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    const clamped = Number.isFinite(parsed)
+      ? Math.min(50, Math.max(1, parsed))
+      : config.safety.max_agent_steps;
+    setMaxStepsDraft(String(clamped));
+    if (clamped !== config.safety.max_agent_steps) {
+      void patchConfig((c) => ({
+        ...c,
+        safety: { ...c.safety, max_agent_steps: clamped },
+      }));
+    }
+  };
+
   const handleReregisterShortcuts = async () => {
     setReregistering(true);
     try {
       const st = await tauriClient.reregisterGlobalShortcuts();
-      setShortcutStatus(st);
+      shortcutSeqRef.current++;
+      if (mountedRef.current) {
+        setShortcutStatus(st);
+      }
       if (st.kill_switch_registered) {
         pushToast(`Kill-switch registered (${st.kill_switch_shortcut})`, "success");
       } else if (st.kill_switch_error) {
@@ -113,7 +166,9 @@ export function SafetySettings() {
     } catch (err) {
       pushToast(`Failed to register shortcuts: ${String(err)}`, "error");
     } finally {
-      setReregistering(false);
+      if (mountedRef.current) {
+        setReregistering(false);
+      }
     }
   };
 
@@ -121,7 +176,9 @@ export function SafetySettings() {
     setTestingVision(true);
     try {
       const res = await tauriClient.testDesktopObservation();
-      setObservationResult(res);
+      if (mountedRef.current) {
+        setObservationResult(res);
+      }
       pushToast(
         `Captured ${res.image_width}x${res.image_height} (${res.jpeg_kb} KB) & ${res.ui_element_count} UI elements`,
         "success",
@@ -129,7 +186,9 @@ export function SafetySettings() {
     } catch (err) {
       pushToast(`Screen observation test failed: ${String(err)}`, "error");
     } finally {
-      setTestingVision(false);
+      if (mountedRef.current) {
+        setTestingVision(false);
+      }
     }
   };
 
@@ -331,16 +390,15 @@ export function SafetySettings() {
               type="number"
               min={1}
               max={50}
-              value={config.safety.max_agent_steps}
-              onChange={(e) =>
-                void patchConfig((c) => ({
-                  ...c,
-                  safety: {
-                    ...c.safety,
-                    max_agent_steps: Math.min(50, Math.max(1, Number(e.target.value) || 15)),
-                  },
-                }))
-              }
+              value={maxStepsDraft}
+              onChange={(e) => setMaxStepsDraft(e.target.value)}
+              onBlur={() => commitMaxAgentSteps(maxStepsDraft)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitMaxAgentSteps(maxStepsDraft);
+                }
+              }}
               className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
             />
             <p className="text-[11px] text-slate-500">
@@ -379,13 +437,20 @@ export function SafetySettings() {
             <input
               value={killDraft}
               onChange={(e) => setKillDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSaveKillSwitch();
+                }
+              }}
               placeholder="Ctrl+Shift+Escape"
               className={`min-w-[180px] flex-1 rounded-xl border px-3 py-1.5 font-mono text-xs outline-none focus:border-sky-500 ${inputBg}`}
             />
             <button
               type="button"
+              disabled={!killDraft.trim()}
               onClick={() => void handleSaveKillSwitch()}
-              className="rounded-xl bg-sky-500 px-3 py-1.5 font-semibold text-white transition hover:bg-sky-400"
+              className="rounded-xl bg-sky-500 px-3 py-1.5 font-semibold text-white transition hover:bg-sky-400 disabled:opacity-40"
             >
               Save Hotkey
             </button>
@@ -455,7 +520,10 @@ export function SafetySettings() {
                 value={newAllowedPrefix}
                 onChange={(e) => setNewAllowedPrefix(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddAllowedPrefix();
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddAllowedPrefix();
+                  }
                 }}
                 placeholder="e.g. git status"
                 className={`flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-sky-500 ${inputBg}`}
@@ -484,6 +552,7 @@ export function SafetySettings() {
                     <button
                       type="button"
                       onClick={() => handleRemoveAllowedPrefix(pref)}
+                      aria-label={`Remove allowed prefix ${pref}`}
                       className="hover:text-white"
                     >
                       <X className="h-3 w-3" />
@@ -504,7 +573,10 @@ export function SafetySettings() {
                 value={newBlockedPattern}
                 onChange={(e) => setNewBlockedPattern(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") handleAddBlockedPattern();
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddBlockedPattern();
+                  }
                 }}
                 placeholder="e.g. rm -rf"
                 className={`flex-1 rounded-lg border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-rose-500 ${inputBg}`}
@@ -528,6 +600,7 @@ export function SafetySettings() {
                   <button
                     type="button"
                     onClick={() => handleRemoveBlockedPattern(pat)}
+                    aria-label={`Remove blocked pattern ${pat}`}
                     className="hover:text-white"
                   >
                     <X className="h-3 w-3" />
