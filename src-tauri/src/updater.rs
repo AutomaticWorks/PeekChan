@@ -239,10 +239,11 @@ impl UpdaterManager {
             .map(|a| a.browser_download_url.clone())
             .filter(|u| is_trusted_github_url(u));
 
-        let selected_asset =
-            select_platform_asset(&release.assets, std::env::consts::OS, std::env::consts::ARCH)
-                .filter(|a| is_trusted_github_url(&a.browser_download_url))
-                .filter(|a| sanitize_asset_filename(&a.name).is_some());
+        let selected_asset = select_platform_asset(
+            &release.assets,
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+        );
 
         let (asset_name, asset_download_url, asset_size_bytes, asset_sha256) =
             if let Some(asset) = selected_asset {
@@ -291,9 +292,7 @@ impl UpdaterManager {
             let guard = lock_unpoisoned(&self.latest_checked);
             guard.clone()
         }
-        .ok_or_else(|| {
-            "No pending update found. Please check for updates first.".to_string()
-        })?;
+        .ok_or_else(|| "No pending update found. Please check for updates first.".to_string())?;
 
         let (Some(raw_asset_name), Some(download_url)) = (
             cached.asset_name.as_deref(),
@@ -347,15 +346,43 @@ impl UpdaterManager {
 
         let client = build_updater_client(Duration::from_secs(60))?;
 
-        // Resolve expected SHA-256 from asset digest or SHA256SUMS.txt if present
+        // Resolve expected SHA-256 from asset digest or SHA256SUMS.txt if present.
+        // Fail closed when a release publishes a checksums manifest that cannot be
+        // fetched, validated, or matched to the selected installer.
         let mut expected_sha256 = cached.asset_sha256.clone();
         if expected_sha256.is_none() {
             if let Some(sums_url) = cached.checksums_url.as_deref() {
-                if is_trusted_github_url(sums_url) {
-                    if let Ok(hash) =
-                        fetch_expected_sha256(&client, sums_url, raw_asset_name, &cancel).await
-                    {
-                        expected_sha256 = hash;
+                if !is_trusted_github_url(sums_url) {
+                    let msg =
+                        "Refused to fetch release checksums from an untrusted host.".to_string();
+                    emit_progress(UpdateDownloadProgressPayload {
+                        status: "error".to_string(),
+                        downloaded_bytes: 0,
+                        total_bytes: cached.asset_size_bytes,
+                        percent: 0.0,
+                        speed_bps: 0,
+                        message: msg.clone(),
+                    });
+                    return Err(msg);
+                }
+
+                match fetch_expected_sha256(&client, sums_url, raw_asset_name, &cancel).await {
+                    Ok(hash) => expected_sha256 = Some(hash),
+                    Err(err) => {
+                        let status = if cancel.is_cancelled() {
+                            "cancelled"
+                        } else {
+                            "error"
+                        };
+                        emit_progress(UpdateDownloadProgressPayload {
+                            status: status.to_string(),
+                            downloaded_bytes: 0,
+                            total_bytes: cached.asset_size_bytes,
+                            percent: 0.0,
+                            speed_bps: 0,
+                            message: err.clone(),
+                        });
+                        return Err(err);
                     }
                 }
             }
@@ -377,9 +404,9 @@ impl UpdaterManager {
             .map_err(|e| format!("Failed to create updates directory: {}", e))?;
 
         let dest_path = self.updates_dir.join(&safe_filename);
-        let part_path = self
-            .updates_dir
-            .join(format!("{}.{}.part", safe_filename, uuid::Uuid::new_v4()));
+        let part_path =
+            self.updates_dir
+                .join(format!("{}.{}.part", safe_filename, uuid::Uuid::new_v4()));
 
         let download_result = download_installer_file(
             &client,
@@ -532,27 +559,50 @@ async fn fetch_expected_sha256(
     checksums_url: &str,
     asset_name: &str,
     cancel: &CancellationToken,
-) -> Result<Option<String>, String> {
+) -> Result<String, String> {
     let resp = tokio::select! {
         _ = cancel.cancelled() => return Err("Update download cancelled.".to_string()),
         res = client.get(checksums_url).send() => res.map_err(format_network_error)?,
     };
 
     if !resp.status().is_success() {
-        return Ok(None);
+        return Err(format!(
+            "Failed to download release checksums (HTTP {}).",
+            resp.status().as_u16()
+        ));
     }
 
-    let bytes = tokio::select! {
-        _ = cancel.cancelled() => return Err("Update download cancelled.".to_string()),
-        res = resp.bytes() => res.map_err(|e| format!("Failed to read checksums file: {}", e))?,
-    };
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_CHECKSUMS_SIZE_BYTES as u64)
+    {
+        return Err("Release checksums file exceeds maximum allowed size.".to_string());
+    }
 
-    if bytes.len() > MAX_CHECKSUMS_SIZE_BYTES {
-        return Ok(None);
+    let mut bytes = Vec::new();
+    let mut stream = resp.bytes_stream();
+    loop {
+        let next_chunk = tokio::select! {
+            _ = cancel.cancelled() => return Err("Update download cancelled.".to_string()),
+            chunk = stream.next() => chunk,
+        };
+        let Some(chunk_res) = next_chunk else {
+            break;
+        };
+        let chunk = chunk_res.map_err(|e| format!("Failed to read checksums file: {}", e))?;
+        if bytes.len().saturating_add(chunk.len()) > MAX_CHECKSUMS_SIZE_BYTES {
+            return Err("Release checksums file exceeds maximum allowed size.".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
     }
 
     let text = String::from_utf8_lossy(&bytes);
-    Ok(parse_sha256_from_sums_file(&text, asset_name))
+    parse_sha256_from_sums_file(&text, asset_name).ok_or_else(|| {
+        format!(
+            "Release checksums file does not contain a valid SHA-256 entry for '{}'.",
+            asset_name
+        )
+    })
 }
 
 async fn download_installer_file<F>(
@@ -579,7 +629,8 @@ where
         ));
     }
 
-    let total_bytes = resp.content_length().or(fallback_total);
+    let content_length = resp.content_length();
+    let total_bytes = content_length.or(fallback_total);
     if let Some(total) = total_bytes {
         if total > MAX_INSTALLER_SIZE_BYTES {
             return Err("Installer file exceeds the maximum allowed download size.".to_string());
@@ -631,6 +682,18 @@ where
                 message: format!("Downloading {}...", display_name),
             });
             last_emit = Instant::now();
+        }
+    }
+
+    if downloaded == 0 {
+        return Err("Downloaded installer file was empty.".to_string());
+    }
+    if let Some(expected_len) = content_length {
+        if downloaded != expected_len {
+            return Err(format!(
+                "Incomplete installer download: received {} of {} bytes.",
+                downloaded, expected_len
+            ));
         }
     }
 
@@ -715,10 +778,7 @@ fn launch_downloaded_installer(
             .map_err(|e| format!("Failed to open Linux package: {}", e))?;
         Ok(UpdateInstallOutcome {
             action: "installer_launched".to_string(),
-            message: format!(
-                "Opened PeekChan v{} package installer.",
-                latest_version
-            ),
+            message: format!("Opened PeekChan v{} package installer.", latest_version),
             installer_path: Some(path_str),
             will_exit: false,
         })
@@ -750,10 +810,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 pub fn normalize_version_string(raw: &str) -> String {
-    raw.trim()
-        .trim_start_matches(['v', 'V'])
-        .trim()
-        .to_string()
+    raw.trim().trim_start_matches(['v', 'V']).trim().to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -851,7 +908,11 @@ pub fn is_trusted_github_url(raw: &str) -> bool {
     let Ok(url) = Url::parse(raw) else {
         return false;
     };
-    if url.scheme() != "https" {
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
         return false;
     }
     let Some(host) = url.host_str() else {
@@ -895,6 +956,9 @@ pub fn parse_asset_digest(digest: &str) -> Option<String> {
 }
 
 pub fn parse_sha256_from_sums_file(contents: &str, target_filename: &str) -> Option<String> {
+    let mut basename_match: Option<String> = None;
+    let mut ambiguous_basename = false;
+
     for line in contents.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -907,21 +971,33 @@ pub fn parse_sha256_from_sums_file(contents: &str, target_filename: &str) -> Opt
         let Some(rest) = split.next().map(|s| s.trim().trim_start_matches('*')) else {
             continue;
         };
-        if hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-            && rest == target_filename
-        {
-            return Some(hash.to_ascii_lowercase());
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let normalized_hash = hash.to_ascii_lowercase();
+        if rest == target_filename {
+            return Some(normalized_hash);
+        }
+        if rest.rsplit(['/', '\\']).next() == Some(target_filename) {
+            match &basename_match {
+                None => basename_match = Some(normalized_hash),
+                Some(prev) if prev == &normalized_hash => {}
+                Some(_) => ambiguous_basename = true,
+            }
         }
     }
-    None
+
+    if ambiguous_basename {
+        None
+    } else {
+        basename_match
+    }
 }
 
 fn arch_matches(name_lower: &str, arch: &str) -> Option<bool> {
     let mentions_arm64 = name_lower.contains("arm64") || name_lower.contains("aarch64");
-    let mentions_x64 = name_lower.contains("x64")
-        || name_lower.contains("x86_64")
-        || name_lower.contains("amd64");
+    let mentions_x64 =
+        name_lower.contains("x64") || name_lower.contains("x86_64") || name_lower.contains("amd64");
     let mentions_universal = name_lower.contains("universal");
 
     if mentions_universal {
@@ -959,6 +1035,12 @@ fn select_platform_asset<'a>(
     let mut best: Option<(u32, &'a GithubReleaseAsset)> = None;
 
     for asset in assets {
+        if !is_trusted_github_url(&asset.browser_download_url)
+            || sanitize_asset_filename(&asset.name).is_none()
+        {
+            continue;
+        }
+
         let lower = asset.name.to_ascii_lowercase();
         if lower.ends_with(".sig")
             || lower.ends_with(".txt")
@@ -1062,7 +1144,11 @@ mod tests {
             "http://github.com/AutomaticWorks/PeekChan/releases"
         ));
         assert!(!is_trusted_github_url("https://evil-github.com/file.exe"));
-        assert!(!is_trusted_github_url("https://github.com.evil.com/file.exe"));
+        assert!(!is_trusted_github_url(
+            "https://github.com.evil.com/file.exe"
+        ));
+        assert!(!is_trusted_github_url("https://user@github.com/file.exe"));
+        assert!(!is_trusted_github_url("https://github.com:8443/file.exe"));
         assert!(!is_trusted_github_url("file:///etc/passwd"));
     }
 
@@ -1153,5 +1239,209 @@ mod tests {
             select_platform_asset(&assets, "linux", "x86_64").map(|a| a.name.as_str()),
             Some("PeekChan_0.2.0_amd64.AppImage")
         );
+    }
+
+    #[test]
+    fn parses_path_prefixed_sha256sums_and_rejects_ambiguous_basenames() {
+        let h1 = "1111111111111111111111111111111111111111111111111111111111111111";
+        let h2 = "2222222222222222222222222222222222222222222222222222222222222222";
+
+        let sums = format!(
+            "{h1}  ./PeekChan_0.2.0_x64-setup.exe\n{h2} *bundle\\msi\\PeekChan_0.2.0_x64_en-US.msi\n"
+        );
+        assert_eq!(
+            parse_sha256_from_sums_file(&sums, "PeekChan_0.2.0_x64-setup.exe").as_deref(),
+            Some(h1)
+        );
+        assert_eq!(
+            parse_sha256_from_sums_file(&sums, "PeekChan_0.2.0_x64_en-US.msi").as_deref(),
+            Some(h2)
+        );
+
+        // Conflicting hashes for the same basename without an exact match must fail closed
+        let ambiguous =
+            format!("{h1}  a/PeekChan_0.2.0_x64-setup.exe\n{h2}  b/PeekChan_0.2.0_x64-setup.exe\n");
+        assert!(parse_sha256_from_sums_file(&ambiguous, "PeekChan_0.2.0_x64-setup.exe").is_none());
+
+        // Exact filename match takes precedence over path-prefixed entries
+        let exact_wins = format!(
+            "{h1}  dist/PeekChan_0.2.0_x64-setup.exe\n{h2}  PeekChan_0.2.0_x64-setup.exe\n"
+        );
+        assert_eq!(
+            parse_sha256_from_sums_file(&exact_wins, "PeekChan_0.2.0_x64-setup.exe").as_deref(),
+            Some(h2)
+        );
+    }
+
+    #[test]
+    fn platform_asset_selection_skips_untrusted_or_invalid_higher_scoring_assets() {
+        let assets = vec![
+            GithubReleaseAsset {
+                name: "PeekChan_0.2.0_x64-setup.exe".into(),
+                browser_download_url: "https://evil.example.com/PeekChan_0.2.0_x64-setup.exe"
+                    .into(),
+                size: 12_000_000,
+                digest: None,
+            },
+            GithubReleaseAsset {
+                name: "../PeekChan_0.2.0_x64-setup.exe".into(),
+                browser_download_url: "https://github.com/a/b/setup.exe".into(),
+                size: 12_000_000,
+                digest: None,
+            },
+            GithubReleaseAsset {
+                name: "PeekChan_0.2.0_x64_en-US.msi".into(),
+                browser_download_url: "https://github.com/a/b/PeekChan_0.2.0_x64_en-US.msi".into(),
+                size: 17_000_000,
+                digest: None,
+            },
+        ];
+
+        assert_eq!(
+            select_platform_asset(&assets, "windows", "x86_64").map(|a| a.name.as_str()),
+            Some("PeekChan_0.2.0_x64_en-US.msi")
+        );
+    }
+
+    async fn spawn_one_shot_http_server(raw_response: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 1024];
+                let _ = socket.read(&mut req_buf).await;
+                let _ = socket.write_all(&raw_response).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        format!("http://{}/asset", addr)
+    }
+
+    #[tokio::test]
+    async fn fetch_expected_sha256_fails_closed_on_http_error_missing_entry_and_oversized_body() {
+        let client = Client::new();
+        let cancel = CancellationToken::new();
+
+        // 1. Non-2xx response must error instead of silently disabling verification
+        let err_url = spawn_one_shot_http_server(
+            b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        )
+        .await;
+        assert!(fetch_expected_sha256(&client, &err_url, "app.exe", &cancel)
+            .await
+            .is_err());
+
+        // 2. Missing target asset entry must error
+        let missing_body =
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  other.exe\n";
+        let missing_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            missing_body.len(),
+            missing_body
+        );
+        let missing_url = spawn_one_shot_http_server(missing_resp.into_bytes()).await;
+        assert!(
+            fetch_expected_sha256(&client, &missing_url, "app.exe", &cancel)
+                .await
+                .is_err()
+        );
+
+        // 3. Oversized checksums file must be rejected
+        let huge_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            MAX_CHECKSUMS_SIZE_BYTES + 1
+        );
+        let huge_url = spawn_one_shot_http_server(huge_resp.into_bytes()).await;
+        assert!(
+            fetch_expected_sha256(&client, &huge_url, "app.exe", &cancel)
+                .await
+                .is_err()
+        );
+
+        // 4. Valid ./-prefixed checksums entry succeeds
+        let expected = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let ok_body = format!("{}  ./app.exe\n", expected);
+        let ok_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            ok_body.len(),
+            ok_body
+        );
+        let ok_url = spawn_one_shot_http_server(ok_resp.into_bytes()).await;
+        assert_eq!(
+            fetch_expected_sha256(&client, &ok_url, "app.exe", &cancel)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn download_installer_file_rejects_empty_and_truncated_responses() {
+        let client = Client::new();
+        let cancel = CancellationToken::new();
+        let dir = tempfile::tempdir().unwrap();
+
+        // 1. Empty 0-byte installer must be rejected
+        let empty_url =
+            spawn_one_shot_http_server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec())
+                .await;
+        let empty_part = dir.path().join("empty.part");
+        let err = download_installer_file(
+            &client,
+            &empty_url,
+            &empty_part,
+            "app.exe",
+            None,
+            &cancel,
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_ascii_lowercase().contains("empty"), "got: {err}");
+
+        // 2. Truncated response (declares 100 bytes, sends 5) must be rejected
+        let trunc_url = spawn_one_shot_http_server(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello".to_vec(),
+        )
+        .await;
+        let trunc_part = dir.path().join("trunc.part");
+        assert!(download_installer_file(
+            &client,
+            &trunc_url,
+            &trunc_part,
+            "app.exe",
+            Some(100),
+            &cancel,
+            &|_| {},
+        )
+        .await
+        .is_err());
+
+        // 3. Complete response succeeds and returns accurate SHA-256
+        let payload = b"installer-bytes";
+        let ok_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            payload.len()
+        );
+        let mut raw = ok_resp.into_bytes();
+        raw.extend_from_slice(payload);
+        let ok_url = spawn_one_shot_http_server(raw).await;
+        let ok_part = dir.path().join("ok.part");
+        let sha = download_installer_file(
+            &client,
+            &ok_url,
+            &ok_part,
+            "app.exe",
+            Some(payload.len() as u64),
+            &cancel,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let expected_sha = hex_encode(&Sha256::digest(payload));
+        assert_eq!(sha, expected_sha);
     }
 }
