@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -190,6 +191,7 @@ impl OpenAiCompatProvider {
             .filter_map(|entry| {
                 entry
                     .get("name")
+                    .or_else(|| entry.get("model"))
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string())
             })
@@ -204,60 +206,18 @@ impl OpenAiCompatProvider {
                 let client = client.clone();
                 let show_url = show_url.clone();
                 async move {
-                    let mut supports_vision = infer_vision_support(&name, None);
-                    let mut supports_tools = true;
-                    let mut supports_reasoning = infer_reasoning_support(&name);
-                    let mut context_length = None;
-
-                    if let Ok(show_resp) = client
+                    let show_json = match client
                         .post(&show_url)
                         .timeout(Duration::from_secs(3))
                         .json(&json!({ "name": name }))
                         .send()
                         .await
                     {
-                        if let Ok(show_json) = show_resp.json::<Value>().await {
-                            if let Some(caps) =
-                                show_json.get("capabilities").and_then(|v| v.as_array())
-                            {
-                                let cap_strs: Vec<String> = caps
-                                    .iter()
-                                    .filter_map(|v| v.as_str().map(|s| s.to_ascii_lowercase()))
-                                    .collect();
-                                if !cap_strs.is_empty() {
-                                    supports_vision = cap_strs.iter().any(|c| c == "vision");
-                                    supports_tools = cap_strs.iter().any(|c| c == "tools");
-                                    if cap_strs.iter().any(|c| c == "thinking") {
-                                        supports_reasoning = true;
-                                    }
-                                }
-                            }
-                            if show_json.get("projector_info").is_some() {
-                                supports_vision = true;
-                            }
-                            if let Some(info) =
-                                show_json.get("model_info").and_then(|v| v.as_object())
-                            {
-                                for (k, v) in info {
-                                    if k.ends_with(".context_length") {
-                                        if let Some(n) = v.as_u64() {
-                                            context_length = Some(n as u32);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        Ok(resp) if resp.status().is_success() => resp.json::<Value>().await.ok(),
+                        _ => None,
+                    };
 
-                    ModelInfo {
-                        id: name.clone(),
-                        name,
-                        supports_vision,
-                        supports_tools,
-                        supports_reasoning,
-                        context_length,
-                        owned_by: Some("ollama".to_string()),
-                    }
+                    build_ollama_model_info(name, show_json.as_ref())
                 }
             })
             .buffer_unordered(6)
@@ -364,7 +324,7 @@ impl LlmProvider for OpenAiCompatProvider {
         }
 
         let mut event_stream = response.bytes_stream().eventsource();
-        let mut finish_reason: Option<String> = None;
+        let mut sse_parser = OpenAiSseParser::default();
 
         loop {
             let next_item = tokio::select! {
@@ -377,118 +337,25 @@ impl LlmProvider for OpenAiCompatProvider {
             };
 
             match item {
-                Ok(ev) => {
-                    let data = ev.data.trim();
-                    if data.is_empty() {
-                        continue;
-                    }
-                    if data == "[DONE]" {
-                        break;
-                    }
-
-                    let parsed: Value = match serde_json::from_str(data) {
-                        Ok(v) => v,
-                        Err(err) => {
-                            tracing::debug!("Skipping non-JSON SSE chunk: {} ({})", data, err);
-                            continue;
-                        }
-                    };
-
-                    if let Some(err_obj) = parsed.get("error") {
-                        let msg = err_obj
-                            .get("message")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Provider streaming error")
-                            .to_string();
-                        return Err(LlmError::Provider(msg));
-                    }
-
-                    if let Some(usage) = parsed.get("usage") {
-                        if let (Some(pt), Some(ct)) = (
-                            usage.get("prompt_tokens").and_then(|v| v.as_u64()),
-                            usage.get("completion_tokens").and_then(|v| v.as_u64()),
-                        ) {
-                            let _ = tx
-                                .send(LlmStreamEvent::Usage {
-                                    prompt_tokens: pt as u32,
-                                    completion_tokens: ct as u32,
-                                })
-                                .await;
+                Ok(ev) => match sse_parser.parse_data(&ev.data)? {
+                    Some(events) => {
+                        for stream_ev in events {
+                            let _ = tx.send(stream_ev).await;
                         }
                     }
-
-                    if let Some(choice) = parsed
-                        .get("choices")
-                        .and_then(|v| v.as_array())
-                        .and_then(|arr| arr.first())
-                    {
-                        if let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str()) {
-                            finish_reason = Some(fr.to_string());
-                        }
-
-                        if let Some(delta) = choice.get("delta") {
-                            if let Some(reasoning) = delta
-                                .get("reasoning_content")
-                                .or_else(|| delta.get("reasoning"))
-                                .and_then(|v| v.as_str())
-                            {
-                                if !reasoning.is_empty() {
-                                    let _ = tx
-                                        .send(LlmStreamEvent::ReasoningDelta(reasoning.to_string()))
-                                        .await;
-                                }
-                            }
-
-                            if let Some(content) = delta.get("content").and_then(|v| v.as_str()) {
-                                if !content.is_empty() {
-                                    let _ = tx
-                                        .send(LlmStreamEvent::TextDelta(content.to_string()))
-                                        .await;
-                                }
-                            }
-
-                            if let Some(tool_calls) =
-                                delta.get("tool_calls").and_then(|v| v.as_array())
-                            {
-                                for tc in tool_calls {
-                                    let index =
-                                        tc.get("index").and_then(|v| v.as_u64()).unwrap_or(0)
-                                            as usize;
-                                    let id = tc
-                                        .get("id")
-                                        .and_then(|v| v.as_str())
-                                        .map(|s| s.to_string());
-                                    let func = tc.get("function");
-                                    let name = func
-                                        .and_then(|f| f.get("name"))
-                                        .and_then(|v| v.as_str())
-                                        .map(|s| s.to_string());
-                                    let arguments_delta = func
-                                        .and_then(|f| f.get("arguments"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("")
-                                        .to_string();
-
-                                    let _ = tx
-                                        .send(LlmStreamEvent::ToolCallDelta {
-                                            index,
-                                            id,
-                                            name,
-                                            arguments_delta,
-                                        })
-                                        .await;
-                                }
-                            }
-                        }
-                    }
-                }
+                    None => break,
+                },
                 Err(err) => {
                     return Err(LlmError::Network(format!("Stream interrupted: {}", err)));
                 }
             }
         }
 
-        let _ = tx.send(LlmStreamEvent::Done { finish_reason }).await;
+        let _ = tx
+            .send(LlmStreamEvent::Done {
+                finish_reason: sse_parser.finish_reason,
+            })
+            .await;
         Ok(())
     }
 
@@ -739,5 +606,364 @@ pub(crate) fn friendly_network_error(
         }
     } else {
         format!("Network error talking to {}: {}", base_url, err)
+    }
+}
+
+#[derive(Default)]
+struct OpenAiSseParser {
+    finish_reason: Option<String>,
+    next_fallback_tool_index: usize,
+    tool_id_to_index: HashMap<String, usize>,
+    last_fallback_tool_index: Option<usize>,
+}
+
+impl OpenAiSseParser {
+    fn resolve_tool_index(
+        &mut self,
+        explicit_index: Option<u64>,
+        id: Option<&str>,
+        batch_len: usize,
+    ) -> usize {
+        let non_empty_id = id.filter(|s| !s.is_empty());
+
+        if let Some(idx_u64) = explicit_index {
+            let idx = idx_u64 as usize;
+            self.next_fallback_tool_index = self.next_fallback_tool_index.max(idx.saturating_add(1));
+            if let Some(id_str) = non_empty_id {
+                self.tool_id_to_index.insert(id_str.to_string(), idx);
+            }
+            self.last_fallback_tool_index = Some(idx);
+            return idx;
+        }
+
+        if let Some(id_str) = non_empty_id {
+            if let Some(&existing) = self.tool_id_to_index.get(id_str) {
+                self.last_fallback_tool_index = Some(existing);
+                return existing;
+            }
+            let idx = self.next_fallback_tool_index;
+            self.next_fallback_tool_index += 1;
+            self.tool_id_to_index.insert(id_str.to_string(), idx);
+            self.last_fallback_tool_index = Some(idx);
+            return idx;
+        }
+
+        if batch_len > 1 {
+            let idx = self.next_fallback_tool_index;
+            self.next_fallback_tool_index += 1;
+            self.last_fallback_tool_index = Some(idx);
+            idx
+        } else {
+            self.last_fallback_tool_index.unwrap_or(0)
+        }
+    }
+
+    /// Parses one SSE `data:` frame.
+    /// Returns `Ok(None)` when the `[DONE]` sentinel is reached.
+    fn parse_data(&mut self, raw_data: &str) -> Result<Option<Vec<LlmStreamEvent>>, LlmError> {
+        let data = raw_data.trim();
+        if data.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        if data == "[DONE]" {
+            return Ok(None);
+        }
+
+        let parsed: Value = match serde_json::from_str(data) {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::debug!("Skipping non-JSON SSE chunk: {} ({})", data, err);
+                return Ok(Some(Vec::new()));
+            }
+        };
+
+        // Ignore explicit `"error": null` fields that some OpenAI-compatible proxies emit on
+        // healthy streaming chunks, while preserving both object and string error payloads.
+        if let Some(err_val) = parsed.get("error").filter(|v| !v.is_null()) {
+            let msg = err_val
+                .get("message")
+                .and_then(|v| v.as_str())
+                .or_else(|| err_val.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Provider streaming error")
+                .to_string();
+            return Err(LlmError::Provider(msg));
+        }
+
+        let mut events = Vec::new();
+
+        if let Some(usage) = parsed.get("usage") {
+            if let (Some(pt), Some(ct)) = (
+                usage.get("prompt_tokens").and_then(|v| v.as_u64()),
+                usage.get("completion_tokens").and_then(|v| v.as_u64()),
+            ) {
+                events.push(LlmStreamEvent::Usage {
+                    prompt_tokens: pt.min(u32::MAX as u64) as u32,
+                    completion_tokens: ct.min(u32::MAX as u64) as u32,
+                });
+            }
+        }
+
+        if let Some(choice) = parsed
+            .get("choices")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+        {
+            if let Some(fr) = choice.get("finish_reason").and_then(|v| v.as_str()) {
+                self.finish_reason = Some(fr.to_string());
+            }
+
+            if let Some(delta) = choice.get("delta") {
+                if let Some(reasoning) = delta
+                    .get("reasoning_content")
+                    .or_else(|| delta.get("reasoning"))
+                    .and_then(|v| v.as_str())
+                {
+                    if !reasoning.is_empty() {
+                        events.push(LlmStreamEvent::ReasoningDelta(reasoning.to_string()));
+                    }
+                }
+
+                if let Some(content) = delta.get("content").and_then(|v| v.as_str()) {
+                    if !content.is_empty() {
+                        events.push(LlmStreamEvent::TextDelta(content.to_string()));
+                    }
+                }
+
+                if let Some(tool_calls) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                    let batch_len = tool_calls.len();
+                    for tc in tool_calls {
+                        let explicit_index = tc.get("index").and_then(|v| v.as_u64());
+                        let id = tc
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        let index = self.resolve_tool_index(explicit_index, id.as_deref(), batch_len);
+                        let func = tc.get("function");
+                        let name = func
+                            .and_then(|f| f.get("name"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        let arguments_delta = match func.and_then(|f| f.get("arguments")) {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(Value::Null) | None => String::new(),
+                            Some(other) => other.to_string(),
+                        };
+
+                        events.push(LlmStreamEvent::ToolCallDelta {
+                            index,
+                            id,
+                            name,
+                            arguments_delta,
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(Some(events))
+    }
+}
+
+fn build_ollama_model_info(name: String, show_json: Option<&Value>) -> ModelInfo {
+    let mut supports_vision = infer_vision_support(&name, None);
+    let mut supports_tools = true;
+    let mut supports_reasoning = infer_reasoning_support(&name);
+    let mut context_length = None;
+
+    if let Some(show_json) = show_json {
+        if let Some(caps) = show_json.get("capabilities").and_then(|v| v.as_array()) {
+            let cap_strs: Vec<String> = caps
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_ascii_lowercase()))
+                .collect();
+            if !cap_strs.is_empty() {
+                supports_vision = cap_strs.iter().any(|c| c == "vision");
+                supports_tools = cap_strs.iter().any(|c| c == "tools");
+                if cap_strs.iter().any(|c| c == "thinking") {
+                    supports_reasoning = true;
+                }
+            }
+        }
+        // Only treat `projector_info` as vision capability when it is a non-empty JSON object
+        // (Ollama/proxies may return `"projector_info": null` or `{}` for text-only models).
+        if show_json
+            .get("projector_info")
+            .is_some_and(|v| matches!(v, Value::Object(map) if !map.is_empty()))
+        {
+            supports_vision = true;
+        }
+        if let Some(info) = show_json.get("model_info").and_then(|v| v.as_object()) {
+            for (k, v) in info {
+                if k.ends_with(".context_length") {
+                    if let Some(n) = v.as_u64() {
+                        context_length = Some(n.min(u32::MAX as u64) as u32);
+                    }
+                }
+            }
+        }
+    }
+
+    ModelInfo {
+        id: name.clone(),
+        name,
+        supports_vision,
+        supports_tools,
+        supports_reasoning,
+        context_length,
+        owned_by: Some("ollama".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sse_parser_ignores_null_error_field_and_extracts_object_or_string_errors() {
+        let mut parser = OpenAiSseParser::default();
+
+        // Healthy chunk with `"error": null` must NOT abort the stream
+        let evs = parser
+            .parse_data(
+                r#"{"error":null,"choices":[{"delta":{"content":"Hello!"},"finish_reason":null}]}"#,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(&evs[0], LlmStreamEvent::TextDelta(t) if t == "Hello!"));
+
+        // Object error payload
+        let err_obj = parser
+            .parse_data(r#"{"error":{"message":"Quota exceeded"}}"#)
+            .unwrap_err();
+        assert!(matches!(err_obj, LlmError::Provider(msg) if msg == "Quota exceeded"));
+
+        // String error payload
+        let err_str = parser
+            .parse_data(r#"{"error":"Upstream overloaded"}"#)
+            .unwrap_err();
+        assert!(matches!(err_str, LlmError::Provider(msg) if msg == "Upstream overloaded"));
+    }
+
+    #[test]
+    fn sse_parser_assigns_distinct_indices_to_parallel_tool_calls_without_index_field() {
+        let mut parser = OpenAiSseParser::default();
+
+        // Single chunk containing two tool calls with omitted `index` (e.g. Ollama / Gemini)
+        let evs1 = parser
+            .parse_data(
+                r#"{"choices":[{"delta":{"tool_calls":[
+                    {"id":"call_a","function":{"name":"observe_desktop","arguments":{"include_screenshot":true}}},
+                    {"id":"call_b","function":{"name":"wait","arguments":{"ms":500}}}
+                ]}}]}"#,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(evs1.len(), 2);
+        assert!(matches!(
+            &evs1[0],
+            LlmStreamEvent::ToolCallDelta {
+                index: 0,
+                id: Some(id),
+                name: Some(name),
+                arguments_delta,
+            } if id == "call_a" && name == "observe_desktop" && arguments_delta.contains("include_screenshot")
+        ));
+        assert!(matches!(
+            &evs1[1],
+            LlmStreamEvent::ToolCallDelta {
+                index: 1,
+                id: Some(id),
+                name: Some(name),
+                arguments_delta,
+            } if id == "call_b" && name == "wait" && arguments_delta.contains("500")
+        ));
+
+        // Subsequent chunk with another distinct ID and no index gets index 2
+        let evs2 = parser
+            .parse_data(
+                r#"{"choices":[{"delta":{"tool_calls":[
+                    {"id":"call_c","function":{"name":"clipboard_read","arguments":"{}"}}
+                ]}}]}"#,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            &evs2[0],
+            LlmStreamEvent::ToolCallDelta {
+                index: 2,
+                id: Some(id),
+                name: Some(name),
+                arguments_delta,
+            } if id == "call_c" && name == "clipboard_read" && arguments_delta == "{}"
+        ));
+
+        // Continuation argument delta with neither index nor id appends to the last tool call (2)
+        let evs3 = parser
+            .parse_data(
+                r#"{"choices":[{"delta":{"tool_calls":[
+                    {"function":{"arguments":"/*tail*/"}}
+                ]}}]}"#,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            &evs3[0],
+            LlmStreamEvent::ToolCallDelta {
+                index: 2,
+                id: None,
+                name: None,
+                arguments_delta,
+            } if arguments_delta == "/*tail*/"
+        ));
+
+        // Done sentinel
+        assert!(parser.parse_data("[DONE]").unwrap().is_none());
+    }
+
+    #[test]
+    fn ollama_model_info_does_not_mark_null_or_empty_projector_info_as_vision() {
+        let null_proj = json!({
+            "capabilities": ["completion", "tools"],
+            "projector_info": null,
+            "model_info": { "llama.context_length": 32768 }
+        });
+        let m1 = build_ollama_model_info("llama3.2:latest".into(), Some(&null_proj));
+        assert!(!m1.supports_vision);
+        assert!(m1.supports_tools);
+        assert_eq!(m1.context_length, Some(32768));
+
+        let empty_proj = json!({
+            "capabilities": ["completion"],
+            "projector_info": {}
+        });
+        let m2 = build_ollama_model_info("qwen2.5:7b".into(), Some(&empty_proj));
+        assert!(!m2.supports_vision);
+        assert!(!m2.supports_tools);
+
+        let real_proj = json!({
+            "capabilities": ["completion"],
+            "projector_info": { "general.architecture": "clip" }
+        });
+        let m3 = build_ollama_model_info("custom-vlm:latest".into(), Some(&real_proj));
+        assert!(m3.supports_vision);
+    }
+
+    #[test]
+    fn extract_error_message_truncates_utf8_safely_and_handles_formats() {
+        assert_eq!(
+            extract_error_message(r#"{"error":{"message":"Invalid key"}}"#),
+            "Invalid key"
+        );
+        assert_eq!(extract_error_message(r#"{"error":"Bad request"}"#), "Bad request");
+        assert_eq!(
+            extract_error_message("   "),
+            "Empty error response from provider"
+        );
+        let long_jp = "あ".repeat(300);
+        let truncated = extract_error_message(&long_jp);
+        assert!(truncated.ends_with("..."));
+        assert_eq!(truncated.chars().count(), 263);
     }
 }
