@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -46,28 +46,70 @@ export function HomePage() {
   const [osPerms, setOsPerms] = useState<OsPermissionStatus | null>(null);
   const [shortcutStatus, setShortcutStatus] =
     useState<ShortcutRegistrationStatus | null>(null);
+  const mountedRef = useRef(true);
+  const ttsSeqRef = useRef(0);
+  const sttSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshTts = useCallback(() => {
+    const seq = ++ttsSeqRef.current;
+    void tauriClient
+      .getTtsStatus()
+      .then((st) => {
+        if (mountedRef.current && seq === ttsSeqRef.current) {
+          setTtsStatus(st);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const refreshStt = useCallback(() => {
+    const seq = ++sttSeqRef.current;
+    void tauriClient
+      .getSttStatus()
+      .then((st) => {
+        if (mountedRef.current && seq === sttSeqRef.current) {
+          setSttStatus(st);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const brainProvider = config?.brain.provider;
   useEffect(() => {
+    setBrainKeyStatus(null);
     if (!brainProvider) return;
     let active = true;
+    let updatedByEvent = false;
     void tauriClient
       .getProviderApiKeyStatus(brainProvider)
       .then((st) => {
-        if (active) setBrainKeyStatus(st);
+        if (active && !updatedByEvent) setBrainKeyStatus(st);
       })
       .catch(() => {});
 
     let unlisten: (() => void) | undefined;
     void tauriClient
       .onApiKeyUpdated((st) => {
-        if (st.provider === brainProvider) {
+        if (active && st.provider === brainProvider) {
+          updatedByEvent = true;
           setBrainKeyStatus(st);
         }
       })
       .then((fn) => {
-        unlisten = fn;
-      });
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
 
     return () => {
       active = false;
@@ -77,63 +119,71 @@ export function HomePage() {
 
   useEffect(() => {
     let active = true;
-    const refreshTts = () => {
-      void tauriClient
-        .getTtsStatus()
-        .then((st) => {
-          if (active) setTtsStatus(st);
-        })
-        .catch(() => {});
-    };
-    const refreshStt = () => {
-      void tauriClient
-        .getSttStatus()
-        .then((st) => {
-          if (active) setSttStatus(st);
-        })
-        .catch(() => {});
-    };
-    const refreshSafety = () => {
-      void tauriClient
-        .getOsPermissions()
-        .then((p) => {
-          if (active) setOsPerms(p);
-        })
-        .catch(() => {});
-      void tauriClient
-        .getShortcutStatus()
-        .then((st) => {
-          if (active) setShortcutStatus(st);
-        })
-        .catch(() => {});
-    };
-    refreshTts();
-    refreshStt();
-    refreshSafety();
+    let shortcutUpdatedByEvent = false;
+
+    void tauriClient
+      .getOsPermissions()
+      .then((p) => {
+        if (active) setOsPerms(p);
+      })
+      .catch(() => {});
+    void tauriClient
+      .getShortcutStatus()
+      .then((st) => {
+        if (active && !shortcutUpdatedByEvent) setShortcutStatus(st);
+      })
+      .catch(() => {});
 
     const unlisteners: Array<() => void> = [];
-    void Promise.all([
+    void Promise.allSettled([
       tauriClient.onTtsModelsUpdated(refreshTts),
       tauriClient.onSttModelsUpdated(refreshStt),
       tauriClient.onShortcutsUpdated((st) => {
         refreshStt();
-        if (active) setShortcutStatus(st);
+        if (active) {
+          shortcutUpdatedByEvent = true;
+          setShortcutStatus(st);
+        }
       }),
-    ]).then((fns) => unlisteners.push(...fns));
+    ]).then((results) => {
+      const fns = results
+        .filter((r): r is PromiseFulfilledResult<() => void> => r.status === "fulfilled")
+        .map((r) => r.value);
+      if (!active) {
+        fns.forEach((fn) => fn());
+      } else {
+        unlisteners.push(...fns);
+      }
+    });
 
     return () => {
       active = false;
       unlisteners.forEach((fn) => fn());
     };
+  }, [refreshTts, refreshStt]);
+
+  useEffect(() => {
+    refreshTts();
   }, [
+    refreshTts,
     config?.voice.tts_engine,
     config?.voice.muted,
     config?.voice.local_model_id,
+  ]);
+
+  useEffect(() => {
+    refreshStt();
+  }, [
+    refreshStt,
     config?.voice.stt_engine,
     config?.voice.stt_mode,
     config?.voice.stt_model_id,
     config?.voice.ptt_shortcut,
   ]);
+
+  useEffect(() => {
+    setPreviewMoodId(null);
+  }, [activePack?.id]);
 
   if (!config) return null;
   const isDark = config.theme === "dark";
@@ -146,9 +196,13 @@ export function HomePage() {
     (shortcutStatus ? shortcutStatus.kill_switch_registered : true);
 
   const moods = activePack?.moods ?? [];
+  const targetMoodId =
+    previewMoodId && moods.some((m) => m.id === previewMoodId)
+      ? previewMoodId
+      : activePack?.default_mood;
   const selectedMoodIdx = Math.max(
     0,
-    moods.findIndex((m) => m.id === (previewMoodId ?? activePack?.default_mood)),
+    moods.findIndex((m) => m.id === targetMoodId),
   );
   const selectedMood = moods[selectedMoodIdx] ?? moods[0];
 
