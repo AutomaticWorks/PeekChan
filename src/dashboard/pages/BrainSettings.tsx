@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   CheckCircle2,
@@ -110,10 +110,11 @@ const DEEPSEEK_QUICK_PRESETS = [
 ];
 
 export function BrainSettings() {
-  const { config, patchConfig, pushToast } = useDashboardStore(
+  const { config, patchConfig, patchConfigDebounced, pushToast } = useDashboardStore(
     useShallow((s) => ({
       config: s.config,
       patchConfig: s.patchConfig,
+      patchConfigDebounced: s.patchConfigDebounced,
       pushToast: s.pushToast,
     })),
   );
@@ -128,25 +129,76 @@ export function BrainSettings() {
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
   const [showGenParams, setShowGenParams] = useState(false);
+  const [maxTokensDraft, setMaxTokensDraft] = useState("");
+
+  const mountedRef = useRef(true);
+  const providerEpochRef = useRef(0);
+  const modelsReqRef = useRef(0);
+  const testReqRef = useRef(0);
+  const keyReqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const provider = config?.brain.provider ?? "deepseek";
 
-  const refreshKeyStatus = useCallback(async (prov: LlmProviderKind) => {
-    try {
-      const status = await tauriClient.getProviderApiKeyStatus(prov);
-      setKeyStatus(status);
-    } catch (err) {
-      console.error("Failed to check API key status:", err);
-    }
-  }, []);
-
   useEffect(() => {
-    void refreshKeyStatus(provider);
+    providerEpochRef.current++;
+    setKeyStatus(null);
     setModels([]);
     setTestResult(null);
     setTestError(null);
     setKeyInput("");
-  }, [provider, refreshKeyStatus]);
+    setShowKey(false);
+    setLoadingModels(false);
+    setTestingConn(false);
+    setSavingKey(false);
+
+    let active = true;
+    let updatedByEvent = false;
+    void tauriClient
+      .getProviderApiKeyStatus(provider)
+      .then((status) => {
+        if (active && !updatedByEvent) {
+          setKeyStatus(status);
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to check API key status:", err);
+      });
+
+    let unlisten: (() => void) | undefined;
+    void tauriClient
+      .onApiKeyUpdated((status) => {
+        if (active && status.provider === provider) {
+          updatedByEvent = true;
+          setKeyStatus(status);
+        }
+      })
+      .then((fn) => {
+        if (!active) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [provider]);
+
+  useEffect(() => {
+    if (config) {
+      setMaxTokensDraft(String(config.brain.max_tokens));
+    }
+  }, [config?.brain.max_tokens]);
 
   if (!config) return null;
 
@@ -161,13 +213,19 @@ export function BrainSettings() {
   const presetMeta = PROVIDER_DEFAULTS[config.brain.provider];
 
   const handleSaveApiKey = async () => {
-    if (!keyInput.trim()) return;
+    const trimmed = keyInput.trim();
+    if (!trimmed) return;
+    const targetProvider = config.brain.provider;
+    const epoch = providerEpochRef.current;
+    const reqId = ++keyReqRef.current;
     setSavingKey(true);
     try {
-      const status = await tauriClient.setProviderApiKey(config.brain.provider, keyInput.trim());
-      setKeyStatus(status);
-      setKeyInput("");
-      setShowKey(false);
+      const status = await tauriClient.setProviderApiKey(targetProvider, trimmed);
+      if (mountedRef.current && epoch === providerEpochRef.current && reqId === keyReqRef.current) {
+        setKeyStatus(status);
+        setKeyInput("");
+        setShowKey(false);
+      }
       pushToast(
         status.storage_backend === "keychain"
           ? "API key saved securely in OS Keychain"
@@ -177,34 +235,56 @@ export function BrainSettings() {
     } catch (err) {
       pushToast(`Failed to save API key: ${String(err)}`, "error");
     } finally {
-      setSavingKey(false);
+      if (mountedRef.current && epoch === providerEpochRef.current && reqId === keyReqRef.current) {
+        setSavingKey(false);
+      }
     }
   };
 
   const handleDeleteApiKey = async () => {
+    const targetProvider = config.brain.provider;
+    const epoch = providerEpochRef.current;
+    const reqId = ++keyReqRef.current;
     setSavingKey(true);
     try {
-      const status = await tauriClient.deleteProviderApiKey(config.brain.provider);
-      setKeyStatus(status);
+      const status = await tauriClient.deleteProviderApiKey(targetProvider);
+      if (mountedRef.current && epoch === providerEpochRef.current && reqId === keyReqRef.current) {
+        setKeyStatus(status);
+      }
       pushToast("Stored API key cleared", "info");
     } catch (err) {
       pushToast(`Failed to delete API key: ${String(err)}`, "error");
     } finally {
-      setSavingKey(false);
+      if (mountedRef.current && epoch === providerEpochRef.current && reqId === keyReqRef.current) {
+        setSavingKey(false);
+      }
     }
   };
 
   const handleFetchModels = async () => {
+    const targetProvider = config.brain.provider;
+    const targetBaseUrl = config.brain.base_url;
+    const epoch = providerEpochRef.current;
+    const reqId = ++modelsReqRef.current;
     setLoadingModels(true);
     setTestError(null);
     try {
       const discovered = await tauriClient.listLlmModels({
-        providerOverride: config.brain.provider,
-        baseUrlOverride: config.brain.base_url,
+        providerOverride: targetProvider,
+        baseUrlOverride: targetBaseUrl,
       });
+      if (!mountedRef.current || epoch !== providerEpochRef.current || reqId !== modelsReqRef.current) {
+        return;
+      }
       setModels(discovered);
-      const currentMatch = discovered.find((m) => m.id === config.brain.model);
-      if (currentMatch && currentMatch.supports_vision !== config.brain.supports_vision) {
+      const liveBrain = useDashboardStore.getState().config?.brain;
+      const currentMatch = liveBrain ? discovered.find((m) => m.id === liveBrain.model) : undefined;
+      if (
+        liveBrain &&
+        liveBrain.provider === targetProvider &&
+        currentMatch &&
+        currentMatch.supports_vision !== liveBrain.supports_vision
+      ) {
         await patchConfig((c) => ({
           ...c,
           brain: { ...c.brain, supports_vision: currentMatch.supports_vision },
@@ -212,32 +292,64 @@ export function BrainSettings() {
       }
       pushToast(`Discovered ${discovered.length} model${discovered.length === 1 ? "" : "s"}`, "success");
     } catch (err) {
+      if (!mountedRef.current || epoch !== providerEpochRef.current || reqId !== modelsReqRef.current) {
+        return;
+      }
       const msg = String(err);
       setTestError(msg);
       pushToast(msg, "error");
     } finally {
-      setLoadingModels(false);
+      if (mountedRef.current && epoch === providerEpochRef.current && reqId === modelsReqRef.current) {
+        setLoadingModels(false);
+      }
     }
   };
 
   const handleTestConnection = async () => {
+    const targetProvider = config.brain.provider;
+    const targetBaseUrl = config.brain.base_url;
+    const targetModel = config.brain.model;
+    const epoch = providerEpochRef.current;
+    const reqId = ++testReqRef.current;
     setTestingConn(true);
     setTestResult(null);
     setTestError(null);
     try {
       const res = await tauriClient.testLlmConnection({
-        providerOverride: config.brain.provider,
-        baseUrlOverride: config.brain.base_url,
-        modelOverride: config.brain.model,
+        providerOverride: targetProvider,
+        baseUrlOverride: targetBaseUrl,
+        modelOverride: targetModel,
       });
+      if (!mountedRef.current || epoch !== providerEpochRef.current || reqId !== testReqRef.current) {
+        return;
+      }
       setTestResult(res);
       pushToast(res.message, "success");
     } catch (err) {
+      if (!mountedRef.current || epoch !== providerEpochRef.current || reqId !== testReqRef.current) {
+        return;
+      }
       const msg = String(err);
       setTestError(msg);
       pushToast(msg, "error");
     } finally {
-      setTestingConn(false);
+      if (mountedRef.current && epoch === providerEpochRef.current && reqId === testReqRef.current) {
+        setTestingConn(false);
+      }
+    }
+  };
+
+  const commitMaxTokens = (raw: string) => {
+    const parsed = Number.parseInt(raw, 10);
+    const clamped = Number.isFinite(parsed)
+      ? Math.min(32768, Math.max(64, parsed))
+      : config.brain.max_tokens;
+    setMaxTokensDraft(String(clamped));
+    if (clamped !== config.brain.max_tokens) {
+      void patchConfig((c) => ({
+        ...c,
+        brain: { ...c.brain, max_tokens: clamped },
+      }));
     }
   };
 
@@ -333,12 +445,13 @@ export function BrainSettings() {
             <span className="text-xs font-medium text-slate-400">Base URL</span>
             <input
               value={config.brain.base_url}
-              onChange={(e) =>
-                void patchConfig((c) => ({
+              onChange={(e) => {
+                const nextUrl = e.target.value;
+                patchConfigDebounced((c) => ({
                   ...c,
-                  brain: { ...c.brain, base_url: e.target.value },
-                }))
-              }
+                  brain: { ...c.brain, base_url: nextUrl },
+                }));
+              }}
               className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
             />
           </label>
@@ -426,6 +539,7 @@ export function BrainSettings() {
                 onClick={() => void handleDeleteApiKey()}
                 disabled={savingKey}
                 title="Remove stored key"
+                aria-label="Remove stored API key"
                 className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2 text-rose-400 transition hover:bg-rose-500/20"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -539,12 +653,13 @@ export function BrainSettings() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <input
               value={config.brain.model}
-              onChange={(e) =>
-                void patchConfig((c) => ({
+              onChange={(e) => {
+                const nextModel = e.target.value;
+                patchConfigDebounced((c) => ({
                   ...c,
-                  brain: { ...c.brain, model: e.target.value },
-                }))
-              }
+                  brain: { ...c.brain, model: nextModel },
+                }));
+              }}
               placeholder="e.g. deepseek-flash"
               className={`flex-1 rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
             />
@@ -612,12 +727,13 @@ export function BrainSettings() {
                 max={1.5}
                 step={0.05}
                 value={config.brain.temperature}
-                onChange={(e) =>
-                  void patchConfig((c) => ({
+                onChange={(e) => {
+                  const temp = Number(e.target.value);
+                  patchConfigDebounced((c) => ({
                     ...c,
-                    brain: { ...c.brain, temperature: Number(e.target.value) },
-                  }))
-                }
+                    brain: { ...c.brain, temperature: temp },
+                  }));
+                }}
                 className="mt-2.5 w-full accent-sky-500"
               />
             </div>
@@ -628,13 +744,25 @@ export function BrainSettings() {
                 type="number"
                 min={64}
                 max={32768}
-                value={config.brain.max_tokens}
-                onChange={(e) =>
-                  void patchConfig((c) => ({
-                    ...c,
-                    brain: { ...c.brain, max_tokens: Number(e.target.value) || 1024 },
-                  }))
-                }
+                value={maxTokensDraft}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setMaxTokensDraft(raw);
+                  const parsed = Number.parseInt(raw, 10);
+                  if (Number.isFinite(parsed) && parsed >= 64 && parsed <= 32768) {
+                    patchConfigDebounced((c) => ({
+                      ...c,
+                      brain: { ...c.brain, max_tokens: parsed },
+                    }));
+                  }
+                }}
+                onBlur={() => commitMaxTokens(maxTokensDraft)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitMaxTokens(maxTokensDraft);
+                  }
+                }}
                 className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
               />
             </label>
