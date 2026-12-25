@@ -61,7 +61,6 @@ export function AvatarStudio() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!config) return null;
-  const isDark = config.theme === "dark";
 
   const currentPack: CharacterPack | null =
     packs.find((p) => p.id === (selectedPackId ?? activePack?.id)) ??
@@ -70,10 +69,6 @@ export function AvatarStudio() {
     null;
 
   const isCurrentActive = currentPack?.id === config.active_character_id;
-
-  const cardBg = isDark
-    ? "border-slate-800/80 bg-slate-900/60"
-    : "border-slate-200 bg-white";
 
   const handleActivatePack = async (packId: string) => {
     try {
@@ -236,8 +231,10 @@ export function AvatarStudio() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Avatar &amp; Moods</h2>
-          <p className="text-sm text-slate-400">
+          <h2 className="text-lg font-semibold tracking-tight text-ink">
+            Avatar &amp; Moods
+          </h2>
+          <p className="text-[13px] text-ink-secondary">
             Manage character packs and expression sprites. Mood tags adapt automatically.
           </p>
         </div>
@@ -246,7 +243,7 @@ export function AvatarStudio() {
           <button
             type="button"
             onClick={() => setCreatingPack((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-400"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-accent-hover"
           >
             <FolderPlus className="h-3.5 w-3.5" />
             <span>New Pack</span>
@@ -255,11 +252,7 @@ export function AvatarStudio() {
             type="button"
             onClick={handleImportPeekpack}
             title="Import .peekpack archive"
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-              isDark
-                ? "border-slate-700 bg-slate-900 hover:bg-slate-800"
-                : "border-slate-300 bg-white hover:bg-slate-100"
-            }`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
           >
             <Upload className="h-3.5 w-3.5" />
             <span>Import</span>
@@ -269,11 +262,7 @@ export function AvatarStudio() {
             onClick={handleExportPeekpack}
             disabled={!currentPack}
             title="Export active pack as .peekpack"
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
-              isDark
-                ? "border-slate-700 bg-slate-900 hover:bg-slate-800"
-                : "border-slate-300 bg-white hover:bg-slate-100"
-            }`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink disabled:opacity-40"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export</span>
@@ -283,39 +272,25 @@ export function AvatarStudio() {
 
       {/* Create New Character Pack Form */}
       {creatingPack && (
-        <div className={`rounded-2xl border p-4 ${cardBg}`}>
-          <h3 className="text-sm font-semibold">Create New Character Pack</h3>
+        <div className="rounded-xl border border-line bg-surface p-4">
+          <h3 className="text-xs font-semibold text-ink">Create New Character Pack</h3>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <input
               type="text"
               placeholder="Character Name (e.g. AquaChan)"
               value={newPackName}
               onChange={(e) => setNewPackName(e.target.value)}
-              className={`rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${
-                isDark
-                  ? "border-slate-700 bg-slate-950 text-slate-100"
-                  : "border-slate-300 bg-slate-50 text-slate-900"
-              }`}
+              className="rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink placeholder-ink-muted outline-none focus:border-accent"
             />
             <input
               type="text"
               placeholder="Author (optional)"
               value={newPackAuthor}
               onChange={(e) => setNewPackAuthor(e.target.value)}
-              className={`rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${
-                isDark
-                  ? "border-slate-700 bg-slate-950 text-slate-100"
-                  : "border-slate-300 bg-slate-50 text-slate-900"
-              }`}
+              className="rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink placeholder-ink-muted outline-none focus:border-accent"
             />
-            <label
-              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed px-3 py-2 text-xs font-medium ${
-                isDark
-                  ? "border-slate-700 bg-slate-950/60 hover:border-sky-400"
-                  : "border-slate-300 bg-slate-50 hover:border-sky-500"
-              }`}
-            >
-              <ImagePlus className="h-4 w-4 text-sky-400" />
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-line-strong bg-surface-subtle px-3 py-2 text-xs font-medium text-ink-secondary transition hover:border-accent hover:text-ink">
+              <ImagePlus className="h-4 w-4 text-accent-text" />
               <span className="truncate">
                 {newPackFile ? newPackFile.name : "Pick 1st Sprite Image"}
               </span>
@@ -329,15 +304,17 @@ export function AvatarStudio() {
           </div>
           <div className="mt-3 flex justify-end gap-2">
             <button
+              type="button"
               onClick={() => setCreatingPack(false)}
-              className="rounded-xl px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200"
+              className="rounded-lg px-3 py-1.5 text-xs text-ink-muted transition hover:text-ink"
             >
               Cancel
             </button>
             <button
+              type="button"
               disabled={busy}
               onClick={handleCreatePack}
-              className="rounded-xl bg-sky-500 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
+              className="rounded-lg bg-accent px-4 py-1.5 text-xs font-medium text-accent-fg transition hover:bg-accent-hover disabled:opacity-50"
             >
               Create Pack
             </button>
@@ -346,7 +323,7 @@ export function AvatarStudio() {
       )}
 
       {/* Character Pack Selector Strip */}
-      <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2">
         {packs.map((pack) => {
           const thumb =
             pack.moods.find((m) => m.id === pack.default_mood) ?? pack.moods[0];
@@ -355,32 +332,33 @@ export function AvatarStudio() {
           return (
             <button
               key={pack.id}
+              type="button"
               onClick={() => setSelectedPackId(pack.id)}
-              className={`flex items-center gap-2.5 rounded-2xl border px-3 py-2 text-left transition ${
+              className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition ${
                 selected
-                  ? "border-sky-500 bg-sky-500/15 ring-1 ring-sky-400/30"
-                  : isDark
-                    ? "border-slate-800 bg-slate-900/60 hover:border-slate-700"
-                    : "border-slate-200 bg-white hover:border-slate-300"
+                  ? "border-accent-border bg-accent-soft"
+                  : "border-line bg-surface hover:border-line-strong"
               }`}
             >
               {thumb && (
-                <img
-                  src={toAssetUrl(thumb.file_path)}
-                  alt={pack.name}
-                  className="h-9 w-9 rounded-lg object-contain"
-                />
+                <div className="pc-studio-mat flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-line p-0.5">
+                  <img
+                    src={toAssetUrl(thumb.file_path)}
+                    alt={pack.name}
+                    className="h-8 w-8 object-contain"
+                  />
+                </div>
               )}
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold">{pack.name}</span>
+                  <span className="text-[13px] font-semibold text-ink">{pack.name}</span>
                   {isActive && (
-                    <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                    <span className="rounded border border-ok-border bg-ok-soft px-1.5 py-0.5 text-[10px] font-medium text-ok-text">
                       Active
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-400">
+                <p className="text-[11px] text-ink-muted">
                   {pack.moods.length} mood{pack.moods.length === 1 ? "" : "s"}
                 </p>
               </div>
@@ -390,39 +368,35 @@ export function AvatarStudio() {
       </div>
 
       {/* Collapsible Overlay Display Settings */}
-      <div className={`rounded-2xl border ${cardBg}`}>
+      <div className="rounded-xl border border-line bg-surface">
         <button
           type="button"
           onClick={() => setShowOverlayControls((v) => !v)}
-          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-surface-hover/40"
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <SlidersHorizontal className="h-4 w-4 shrink-0 text-sky-400" />
-            <span className="text-xs font-semibold">Overlay Appearance</span>
-            <span className="truncate text-xs text-slate-400">
-              {config.overlay.avatar_size}px &bull; {Math.round(config.overlay.opacity * 100)}%
-              opacity &bull; {config.overlay.bubble_auto_fade_secs}s fade
-              {config.overlay.flip_horizontal ? " • Flipped" : ""}
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-ink-muted" />
+            <span className="text-xs font-semibold text-ink">Overlay Appearance</span>
+            <span className="truncate text-xs text-ink-muted">
+              {config.overlay.avatar_size}px &middot; {Math.round(config.overlay.opacity * 100)}%
+              opacity &middot; {config.overlay.bubble_auto_fade_secs}s fade
+              {config.overlay.flip_horizontal ? " · Flipped" : ""}
             </span>
           </div>
           {showOverlayControls ? (
-            <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronUp className="h-4 w-4 shrink-0 text-ink-muted" />
           ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted" />
           )}
         </button>
 
         {showOverlayControls && (
-          <div
-            className={`space-y-4 border-t p-4 ${
-              isDark ? "border-slate-800/80" : "border-slate-200"
-            }`}
-          >
+          <div className="space-y-4 border-t border-line p-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <div className="flex items-center justify-between text-xs font-medium">
-                  <span>Avatar Size</span>
-                  <span className="font-mono text-sky-400">{config.overlay.avatar_size}px</span>
+                  <span className="text-ink-secondary">Avatar Size</span>
+                  <span className="font-mono text-ink">{config.overlay.avatar_size}px</span>
                 </div>
                 <input
                   type="range"
@@ -432,19 +406,22 @@ export function AvatarStudio() {
                   value={config.overlay.avatar_size}
                   onChange={(e) => {
                     const size = Number(e.target.value);
-                    patchConfigDebounced((c) => ({
-                      ...c,
-                      overlay: { ...c.overlay, avatar_size: size },
-                    }), 140);
+                    patchConfigDebounced(
+                      (c) => ({
+                        ...c,
+                        overlay: { ...c.overlay, avatar_size: size },
+                      }),
+                      140,
+                    );
                   }}
-                  className="mt-2 w-full accent-sky-500"
+                  className="pc-range mt-2.5 w-full"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between text-xs font-medium">
-                  <span>Opacity</span>
-                  <span className="font-mono text-sky-400">
+                  <span className="text-ink-secondary">Opacity</span>
+                  <span className="font-mono text-ink">
                     {Math.round(config.overlay.opacity * 100)}%
                   </span>
                 </div>
@@ -456,21 +433,22 @@ export function AvatarStudio() {
                   value={Math.round(config.overlay.opacity * 100)}
                   onChange={(e) => {
                     const nextOpacity = Number(e.target.value) / 100;
-                    patchConfigDebounced((c) => ({
-                      ...c,
-                      overlay: { ...c.overlay, opacity: nextOpacity },
-                    }), 140);
+                    patchConfigDebounced(
+                      (c) => ({
+                        ...c,
+                        overlay: { ...c.overlay, opacity: nextOpacity },
+                      }),
+                      140,
+                    );
                   }}
-                  className="mt-2 w-full accent-sky-500"
+                  className="pc-range mt-2.5 w-full"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between text-xs font-medium">
-                  <span className={isDark ? "text-slate-300" : "text-slate-600"}>
-                    Speech Bubble Auto-Fade
-                  </span>
-                  <span className="font-mono text-sky-400">
+                  <span className="text-ink-secondary">Speech Bubble Auto-Fade</span>
+                  <span className="font-mono text-ink">
                     {config.overlay.bubble_auto_fade_secs}s
                   </span>
                 </div>
@@ -487,16 +465,14 @@ export function AvatarStudio() {
                       overlay: { ...c.overlay, bubble_auto_fade_secs: secs },
                     }));
                   }}
-                  className="mt-2 w-full accent-sky-500"
+                  className="pc-range mt-2.5 w-full"
                 />
               </div>
 
               <div>
                 <div className="flex items-center justify-between text-xs font-medium">
-                  <span className={isDark ? "text-slate-300" : "text-slate-600"}>
-                    Return to Idle Mood Delay
-                  </span>
-                  <span className="font-mono text-sky-400">
+                  <span className="text-ink-secondary">Return to Idle Mood Delay</span>
+                  <span className="font-mono text-ink">
                     {config.overlay.idle_settle_secs}s
                   </span>
                 </div>
@@ -513,7 +489,7 @@ export function AvatarStudio() {
                       overlay: { ...c.overlay, idle_settle_secs: secs },
                     }));
                   }}
-                  className="mt-2 w-full accent-sky-500"
+                  className="pc-range mt-2.5 w-full"
                 />
               </div>
             </div>
@@ -527,14 +503,10 @@ export function AvatarStudio() {
                     overlay: { ...c.overlay, flip_horizontal: !c.overlay.flip_horizontal },
                   }))
                 }
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                   config.overlay.flip_horizontal
-                    ? isDark
-                      ? "border-sky-500 bg-sky-500/15 text-sky-300"
-                      : "border-sky-500 bg-sky-50 text-sky-700"
-                    : isDark
-                      ? "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
-                      : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    ? "border-accent-border bg-accent-soft text-accent-text"
+                    : "border-line-strong bg-surface-subtle text-ink-secondary hover:bg-surface-hover hover:text-ink"
                 }`}
               >
                 <FlipHorizontal2 className="h-3.5 w-3.5" />
@@ -544,11 +516,7 @@ export function AvatarStudio() {
               <button
                 type="button"
                 onClick={handleResetPosition}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
-                  isDark
-                    ? "border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-600"
-                    : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                }`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-subtle px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Reset Position</span>
@@ -560,7 +528,7 @@ export function AvatarStudio() {
 
       {/* Selected Pack Details & Unlimited Drag-and-Drop Mood Grid */}
       {currentPack && (
-        <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+        <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             {editingMeta ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -568,34 +536,26 @@ export function AvatarStudio() {
                   value={editPackName}
                   onChange={(e) => setEditPackName(e.target.value)}
                   placeholder="Pack name"
-                  className={`rounded-xl border px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-sky-500 ${
-                    isDark
-                      ? "border-slate-700 bg-slate-950 text-slate-100"
-                      : "border-slate-300 bg-slate-50 text-slate-900"
-                  }`}
+                  className="rounded-lg border border-line-strong bg-surface-subtle px-2.5 py-1.5 text-xs font-semibold text-ink outline-none focus:border-accent"
                 />
                 <input
                   value={editPackAuthor}
                   onChange={(e) => setEditPackAuthor(e.target.value)}
                   placeholder="Author"
-                  className={`rounded-xl border px-2.5 py-1.5 text-xs outline-none focus:border-sky-500 ${
-                    isDark
-                      ? "border-slate-700 bg-slate-950 text-slate-100"
-                      : "border-slate-300 bg-slate-50 text-slate-900"
-                  }`}
+                  className="rounded-lg border border-line-strong bg-surface-subtle px-2.5 py-1.5 text-xs text-ink outline-none focus:border-accent"
                 />
                 <button
                   type="button"
                   disabled={busy || !editPackName.trim()}
                   onClick={() => void handleSavePackMeta()}
-                  className="rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
+                  className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg hover:bg-accent-hover disabled:opacity-50"
                 >
                   Save
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingMeta(false)}
-                  className="rounded-xl px-2 py-1.5 text-xs text-slate-400 hover:text-slate-200"
+                  className="rounded-lg px-2 py-1.5 text-xs text-ink-muted hover:text-ink"
                 >
                   Cancel
                 </button>
@@ -603,7 +563,7 @@ export function AvatarStudio() {
             ) : (
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold">{currentPack.name}</h3>
+                  <h3 className="text-sm font-semibold text-ink">{currentPack.name}</h3>
                   <button
                     type="button"
                     title="Edit character name & author"
@@ -612,40 +572,33 @@ export function AvatarStudio() {
                       setEditPackAuthor(currentPack.author);
                       setEditingMeta(true);
                     }}
-                    className={`rounded-lg p-1 transition ${
-                      isDark
-                        ? "text-slate-400 hover:bg-slate-800 hover:text-sky-300"
-                        : "text-slate-500 hover:bg-slate-100 hover:text-sky-600"
-                    }`}
+                    className="rounded-md p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <p className="text-xs text-slate-400">
-                  By {currentPack.author} • Default mood:{" "}
-                  <span className="font-mono text-sky-400">{currentPack.default_mood}</span>
+                <p className="text-xs text-ink-muted">
+                  By {currentPack.author} &middot; Default mood:{" "}
+                  <span className="font-mono text-accent-text">{currentPack.default_mood}</span>
                 </p>
               </div>
             )}
+
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setShowPromptPreview((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${
-                  isDark
-                    ? "border-slate-700 bg-slate-950/60 hover:bg-slate-800"
-                    : "border-slate-300 bg-slate-50 hover:bg-slate-100"
-                }`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-subtle px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
               >
-                <Code2 className="h-3.5 w-3.5 text-sky-400" />
-                <span>{showPromptPreview ? "Hide LLM Prompt" : "Inspect LLM Mood Prompt"}</span>
+                <Code2 className="h-3.5 w-3.5 text-ink-muted" />
+                <span>{showPromptPreview ? "Hide LLM Prompt" : "Inspect Mood Prompt"}</span>
               </button>
 
               {!isCurrentActive && (
                 <button
                   type="button"
                   onClick={() => void handleActivatePack(currentPack.id)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-400"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-ok px-3 py-1.5 text-xs font-medium text-accent-fg transition hover:brightness-110"
                 >
                   <Check className="h-3.5 w-3.5" />
                   <span>Use This Character</span>
@@ -656,12 +609,10 @@ export function AvatarStudio() {
                 <button
                   type="button"
                   onClick={() => void handleDeletePack(currentPack)}
-                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
                     confirmDeletePackId === currentPack.id
-                      ? "border-rose-500 bg-rose-500 text-white"
-                      : isDark
-                        ? "border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
-                        : "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                      ? "border-danger bg-danger text-accent-fg"
+                      : "border-danger-border bg-danger-soft text-danger-text hover:bg-danger hover:text-accent-fg"
                   }`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -674,13 +625,7 @@ export function AvatarStudio() {
           </div>
 
           {showPromptPreview && (
-            <pre
-              className={`overflow-x-auto rounded-xl border p-3.5 font-mono text-xs leading-relaxed ${
-                isDark
-                  ? "border-slate-800 bg-slate-950 text-sky-300"
-                  : "border-slate-200 bg-slate-100 text-slate-800"
-              }`}
-            >
+            <pre className="overflow-x-auto rounded-lg border border-line bg-surface-subtle p-3.5 font-mono text-xs leading-relaxed text-ink-secondary">
               {currentPack.prompt_preview ||
                 "// Single-image character pack: [EXPRESSION CONTROL] mood tag instructions are automatically omitted!"}
             </pre>
@@ -701,15 +646,13 @@ export function AvatarStudio() {
               }
             }}
             onClick={() => fileInputRef.current?.click()}
-            className={`flex cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-dashed px-4 py-3 text-center transition ${
+            className={`flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-3 text-center transition ${
               draggingOver
-                ? "border-sky-400 bg-sky-500/15"
-                : isDark
-                  ? "border-slate-700/80 bg-slate-950/40 hover:border-sky-500/60"
-                  : "border-slate-300 bg-slate-50 hover:border-sky-400"
+                ? "border-accent bg-accent-soft text-accent-text"
+                : "border-line-strong bg-surface-subtle text-ink-secondary hover:border-accent hover:text-ink"
             }`}
           >
-            <Plus className="h-4 w-4 shrink-0 text-sky-400" />
+            <Plus className="h-4 w-4 shrink-0 text-accent-text" />
             <span className="text-xs font-medium">
               {busy
                 ? "Adding sprites..."
@@ -730,7 +673,7 @@ export function AvatarStudio() {
             />
           </div>
 
-          {/* Mood Cards Grid — spacious 2-column grid for desktop widths */}
+          {/* Mood Cards Grid */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {currentPack.moods.map((mood) => (
               <MoodCard
@@ -739,7 +682,6 @@ export function AvatarStudio() {
                 mood={mood}
                 isDefault={currentPack.default_mood === mood.id}
                 canDelete={currentPack.moods.length > 1}
-                isDark={isDark}
                 onChanged={refreshPacks}
                 pushToast={pushToast}
               />
@@ -756,7 +698,6 @@ const MoodCard = memo(function MoodCard({
   mood,
   isDefault,
   canDelete,
-  isDark,
   onChanged,
   pushToast,
 }: {
@@ -764,7 +705,6 @@ const MoodCard = memo(function MoodCard({
   mood: ResolvedMood;
   isDefault: boolean;
   canDelete: boolean;
-  isDark: boolean;
   onChanged: () => Promise<void>;
   pushToast: (msg: string, kind?: "info" | "success" | "error") => void;
 }) {
@@ -850,12 +790,10 @@ const MoodCard = memo(function MoodCard({
 
   return (
     <div
-      className={`flex flex-col gap-2.5 rounded-2xl border p-3.5 ${
+      className={`flex flex-col gap-2.5 rounded-xl border p-3.5 ${
         isDefault
-          ? "border-sky-500/50 bg-sky-500/5"
-          : isDark
-            ? "border-slate-800 bg-slate-950/50"
-            : "border-slate-200 bg-slate-50/70"
+          ? "border-accent-border bg-accent-soft/50"
+          : "border-line bg-surface-subtle/60"
       }`}
     >
       <div className="flex items-start gap-3">
@@ -863,9 +801,7 @@ const MoodCard = memo(function MoodCard({
           type="button"
           title="Preview this mood on overlay"
           onClick={() => void tauriClient.emitPreviewMood(mood.id)}
-          className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border p-1 transition hover:border-sky-400 ${
-            isDark ? "border-slate-800 bg-slate-900" : "border-slate-200 bg-white"
-          }`}
+          className="pc-studio-mat flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-line p-1 transition hover:border-accent"
         >
           <img
             src={toAssetUrl(mood.file_path)}
@@ -884,11 +820,7 @@ const MoodCard = memo(function MoodCard({
                 setMoodId(e.target.value);
                 setDirty(true);
               }}
-              className={`w-full rounded-lg border px-2 py-1 font-mono text-xs font-semibold outline-none focus:border-sky-500 ${
-                isDark
-                  ? "border-slate-800 bg-slate-900 text-sky-300"
-                  : "border-slate-200 bg-white text-sky-700"
-              }`}
+              className="w-full rounded-md border border-line bg-surface px-2 py-1 font-mono text-xs font-semibold text-accent-text outline-none focus:border-accent"
             />
           </div>
 
@@ -900,11 +832,7 @@ const MoodCard = memo(function MoodCard({
               setDescription(e.target.value);
               setDirty(true);
             }}
-            className={`w-full resize-none rounded-lg border px-2 py-1 text-[11px] outline-none focus:border-sky-500 ${
-              isDark
-                ? "border-slate-800 bg-slate-900 text-slate-300"
-                : "border-slate-200 bg-white text-slate-700"
-            }`}
+            className="w-full resize-none rounded-md border border-line bg-surface px-2 py-1 text-[11px] text-ink-secondary outline-none focus:border-accent"
           />
         </div>
       </div>
@@ -913,14 +841,13 @@ const MoodCard = memo(function MoodCard({
       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[11px]">
         <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={handleSetDefault}
             disabled={isDefault}
-            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition ${
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium transition ${
               isDefault
-                ? "bg-amber-500/20 text-amber-400"
-                : isDark
-                  ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                  : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                ? "border-warn-border bg-warn-soft text-warn-text"
+                : "border-line bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink"
             }`}
           >
             <Star className={`h-3 w-3 ${isDefault ? "fill-current" : ""}`} />
@@ -932,23 +859,13 @@ const MoodCard = memo(function MoodCard({
               type="button"
               onClick={handleClearTalking}
               title={`Talking frame: ${mood.talking_file} (click to remove)`}
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium transition ${
-                isDark
-                  ? "bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/30"
-                  : "bg-indigo-100 text-indigo-700 hover:bg-indigo-200/70"
-              }`}
+              className="inline-flex items-center gap-1 rounded-md border border-agent-border bg-agent-soft px-2 py-1 font-medium text-agent-text transition hover:bg-agent hover:text-accent-fg"
             >
               <Mic className="h-3 w-3" />
-              <span>Talk Frame ×</span>
+              <span>Talk Frame &times;</span>
             </button>
           ) : (
-            <label
-              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 font-medium ${
-                isDark
-                  ? "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200"
-                  : "bg-slate-200 text-slate-600 hover:bg-slate-300"
-              }`}
-            >
+            <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 font-medium text-ink-muted transition hover:bg-surface-hover hover:text-ink">
               <Mic className="h-3 w-3" />
               <span>+ Talk Frame</span>
               <input
@@ -968,17 +885,19 @@ const MoodCard = memo(function MoodCard({
         <div className="flex items-center gap-1">
           {dirty && (
             <button
+              type="button"
               onClick={handleSave}
-              className="rounded-lg bg-sky-500 px-2.5 py-1 font-semibold text-white hover:bg-sky-400"
+              className="rounded-md bg-accent px-2.5 py-1 font-medium text-accent-fg hover:bg-accent-hover"
             >
               Save
             </button>
           )}
           <button
+            type="button"
             disabled={!canDelete}
             onClick={handleRemove}
             title={canDelete ? "Remove mood" : "At least 1 mood is required"}
-            className="rounded-lg p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-30"
+            className="rounded-md p-1 text-ink-muted transition hover:bg-danger-soft hover:text-danger-text disabled:opacity-30"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>

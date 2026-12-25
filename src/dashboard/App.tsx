@@ -222,10 +222,10 @@ export function App() {
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center bg-slate-950 text-slate-200">
+      <div className="flex h-full items-center justify-center bg-canvas text-ink">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-10 w-10 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-          <p className="text-sm text-slate-400">Waking up PeekChan...</p>
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
+          <p className="text-xs font-medium text-ink-muted">Waking up PeekChan...</p>
         </div>
       </div>
     );
@@ -233,17 +233,21 @@ export function App() {
 
   if (!config) {
     return (
-      <div className="flex h-full items-center justify-center bg-slate-950 p-6 text-slate-100">
-        <div className="w-full max-w-md rounded-3xl border border-rose-500/30 bg-slate-900/80 p-6 text-center shadow-2xl">
-          <AlertTriangle className="mx-auto h-8 w-8 text-rose-400" />
-          <h2 className="mt-3 text-base font-bold">Could not load PeekChan configuration</h2>
-          <p className="mt-1.5 text-xs text-slate-400">
+      <div className="flex h-full items-center justify-center bg-canvas p-6 text-ink">
+        <div className="w-full max-w-md rounded-xl border border-line bg-surface p-6 text-center shadow-sm">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-danger-border bg-danger-soft text-danger-text">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <h2 className="mt-3 text-sm font-semibold text-ink">
+            Could not load PeekChan configuration
+          </h2>
+          <p className="mt-1.5 text-xs text-ink-secondary">
             {bootstrapError || "The backend did not respond in time."}
           </p>
           <button
             type="button"
             onClick={() => void bootstrap()}
-            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-400"
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-xs font-medium text-accent-fg transition hover:bg-accent-hover"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span>Retry Startup</span>
@@ -254,44 +258,41 @@ export function App() {
   }
 
   return (
-    <div
-      className={
-        isDark
-          ? "peekchan-backdrop-dark flex h-full bg-slate-950 text-slate-100"
-          : "peekchan-backdrop-light flex h-full bg-slate-50 text-slate-900"
-      }
-    >
+    <div className="flex h-full bg-canvas text-ink">
       {/* Sidebar Navigation */}
-      <aside
-        className={`flex w-56 shrink-0 flex-col border-r backdrop-blur-md ${
-          isDark
-            ? "border-slate-800/80 bg-slate-900/75"
-            : "border-slate-200/90 bg-white/90"
-        }`}
-      >
+      <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-sidebar">
         {/* Brand Header */}
-        <div className="flex items-center gap-3 px-4 py-4">
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-sky-500/20 via-indigo-500/15 to-pink-500/20 ring-1 ring-sky-400/25">
+        <div className="flex items-center gap-2.5 border-b border-line px-4 py-3.5">
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-surface">
             {defaultMood ? (
               <img
                 src={toAssetUrl(defaultMood.file_path)}
                 alt="PeekChan"
-                className="h-9 w-9 object-contain"
+                className="h-8 w-8 object-contain"
               />
             ) : (
-              <Sparkles className="h-4 w-4 text-sky-400" />
+              <Sparkles className="h-4 w-4 text-accent-text" />
             )}
           </div>
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-bold tracking-tight">PeekChan</h1>
-            <p className={`truncate text-[11px] ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              {config.mode === "computer_use" ? "Computer Use" : "Chat Only"}
-            </p>
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[13px] font-semibold tracking-tight text-ink">
+              PeekChan
+            </h1>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  overlayVisible ? "bg-ok" : "bg-ink-muted/50"
+                }`}
+              />
+              <p className="truncate text-[11px] text-ink-muted">
+                {config.mode === "computer_use" ? "Computer Use" : "Chat Only"}
+              </p>
+            </div>
           </div>
         </div>
 
         {/* Navigation Links */}
-        <nav className="flex-1 space-y-0.5 px-2.5 py-1.5" aria-label="Primary navigation">
+        <nav className="flex-1 space-y-0.5 px-2.5 py-3" aria-label="Primary navigation">
           {NAV_ITEMS.map((item, idx) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -301,46 +302,45 @@ export function App() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 title={`${item.label} (Ctrl+${idx + 1})`}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium transition-all ${
+                className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors ${
                   active
-                    ? isDark
-                      ? "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/25"
-                      : "bg-sky-50 text-sky-700 ring-1 ring-sky-200"
-                    : isDark
-                      ? "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    ? "bg-surface font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-line"
+                    : "font-normal text-ink-secondary hover:bg-surface-hover/70 hover:text-ink"
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 bottom-1.5 left-0 w-[2.5px] rounded-r-full bg-accent"
+                  />
+                )}
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? "text-accent-text" : "text-ink-muted group-hover:text-ink-secondary"
+                  }`}
+                />
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                <span className="font-mono text-[10px] text-ink-muted/60 opacity-0 transition-opacity group-hover:opacity-100">
+                  {idx + 1}
+                </span>
               </button>
             );
           })}
         </nav>
 
         {/* Bottom Quick Launch & Theme Toggle */}
-        <div
-          className={`space-y-2 border-t p-3 ${
-            isDark ? "border-slate-800/80" : "border-slate-200"
-          }`}
-        >
+        <div className="space-y-2.5 border-t border-line p-3">
           <button
             type="button"
             onClick={handleStartPeekChan}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3.5 py-2 text-[13px] font-semibold text-white shadow-md shadow-sky-500/20 transition hover:brightness-110 active:scale-[0.98]"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-[13px] font-medium text-accent-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-accent-hover active:translate-y-[0.5px]"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
             <span>{overlayVisible ? "Focus PeekChan" : "Start PeekChan"}</span>
           </button>
 
-          <div className="flex items-center justify-between px-1 pt-0.5">
-            <span
-              className={`text-[11px] ${
-                isDark ? "text-slate-500" : "text-slate-400"
-              }`}
-            >
-              v0.1.0
-            </span>
+          <div className="flex items-center justify-between px-0.5">
+            <span className="font-mono text-[11px] text-ink-muted">v0.1.0</span>
             <button
               type="button"
               onClick={() =>
@@ -349,12 +349,8 @@ export function App() {
                   theme: isDark ? "light" : "dark",
                 }))
               }
-              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                isDark
-                  ? "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
+              title={isDark ? "Switch to Washi Light Mode" : "Switch to Sumi Dark Mode"}
+              className="inline-flex items-center gap-1.5 rounded-md border border-transparent px-2 py-1 text-[11px] font-medium text-ink-secondary transition hover:border-line hover:bg-surface hover:text-ink"
             >
               {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               <span>{isDark ? "Light" : "Dark"}</span>
@@ -364,20 +360,20 @@ export function App() {
       </aside>
 
       {/* Main Content Area */}
-      <main className="relative flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-4xl px-6 py-6">
+      <main className="relative flex-1 overflow-y-auto bg-canvas">
+        <div className="mx-auto max-w-4xl px-7 py-7">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
-              initial={{ opacity: 0, y: 6 }}
+              initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.14, ease: "easeOut" }}
+              exit={{ opacity: 0, y: -3 }}
+              transition={{ duration: 0.13, ease: "easeOut" }}
             >
               <Suspense
                 fallback={
-                  <div className="flex h-48 items-center justify-center text-xs text-slate-400">
-                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
+                  <div className="flex h-48 items-center justify-center">
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-line-strong border-t-accent" />
                   </div>
                 }
               >
@@ -405,22 +401,22 @@ export function App() {
                     : t.kind === "success"
                       ? CheckCircle2
                       : Info;
+              const stripeClass =
+                t.kind === "error"
+                  ? "border-l-danger text-danger-text"
+                  : t.kind === "warning"
+                    ? "border-l-warn text-warn-text"
+                    : t.kind === "success"
+                      ? "border-l-ok text-ok-text"
+                      : "border-l-accent text-accent-text";
               return (
                 <div
                   key={t.id}
                   role="status"
-                  className={`flex items-start gap-2.5 rounded-2xl px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md ${
-                    t.kind === "error"
-                      ? "border border-rose-400/40 bg-rose-600/95 text-white"
-                      : t.kind === "warning"
-                        ? "border border-amber-400/40 bg-amber-600/95 text-white"
-                        : t.kind === "success"
-                          ? "border border-emerald-400/40 bg-emerald-600/95 text-white"
-                          : "border border-slate-700 bg-slate-900/95 text-slate-100"
-                  }`}
+                  className={`flex items-start gap-2.5 rounded-lg border border-line-strong border-l-[3px] bg-surface px-3.5 py-2.5 text-xs text-ink shadow-lg ${stripeClass}`}
                 >
-                  <Icon className="mt-0.5 h-4 w-4 shrink-0 opacity-90" />
-                  <div className="min-w-0 flex-1 space-y-1.5">
+                  <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="min-w-0 flex-1 space-y-1.5 text-ink">
                     <p className="leading-snug break-words">{t.text}</p>
                     {t.action && (
                       <button
@@ -431,7 +427,7 @@ export function App() {
                           }
                           dismissToast(t.id);
                         }}
-                        className="inline-flex items-center rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-white/25"
+                        className="inline-flex items-center rounded-md border border-line-strong bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink transition hover:bg-surface-hover"
                       >
                         {t.action.label}
                       </button>
@@ -441,7 +437,7 @@ export function App() {
                     type="button"
                     onClick={() => dismissToast(t.id)}
                     aria-label="Dismiss notification"
-                    className="rounded-md p-0.5 opacity-75 transition hover:bg-white/10 hover:opacity-100"
+                    className="rounded p-0.5 text-ink-muted transition hover:bg-surface-hover hover:text-ink"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

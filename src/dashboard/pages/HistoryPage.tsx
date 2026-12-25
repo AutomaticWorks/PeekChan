@@ -25,9 +25,8 @@ type HistorySubTab = "chat" | "audit";
 const HISTORY_PAGE_SIZE = 60;
 
 export function HistoryPage() {
-  const { config, pushToast } = useDashboardStore(
+  const { pushToast } = useDashboardStore(
     useShallow((s) => ({
-      config: s.config,
       pushToast: s.pushToast,
     })),
   );
@@ -239,23 +238,19 @@ export function HistoryPage() {
     }
   };
 
-  const isDark = (config?.theme ?? "dark") === "dark";
-  const cardBg = isDark
-    ? "border-slate-800/80 bg-slate-900/60"
-    : "border-slate-200 bg-white";
-  const inputBg = isDark
-    ? "border-slate-700 bg-slate-950 text-slate-100"
-    : "border-slate-300 bg-slate-50 text-slate-900";
   const activeCount = subTab === "chat" ? entries.length : auditEntries.length;
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">History &amp; Action Audit Log</h2>
-          <p className="text-sm text-slate-400">
-            {entries.length} message{entries.length === 1 ? "" : "s"} &bull; {auditEntries.length}{" "}
-            audited computer-use action{auditEntries.length === 1 ? "" : "s"} stored locally.
+          <h2 className="text-lg font-semibold tracking-tight text-ink">
+            History &amp; Action Audit Log
+          </h2>
+          <p className="text-[13px] text-ink-secondary">
+            {entries.length} message{entries.length === 1 ? "" : "s"} &middot;{" "}
+            {auditEntries.length} audited computer-use action
+            {auditEntries.length === 1 ? "" : "s"} stored locally.
           </p>
         </div>
 
@@ -264,11 +259,7 @@ export function HistoryPage() {
             type="button"
             onClick={() => void handleExport()}
             disabled={activeCount === 0}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
-              isDark
-                ? "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
-                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-            }`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink disabled:opacity-40"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export</span>
@@ -278,12 +269,10 @@ export function HistoryPage() {
             type="button"
             onClick={() => void handleClear()}
             disabled={activeCount === 0}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition disabled:opacity-40 ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition disabled:opacity-40 ${
               confirmClear
-                ? "border-rose-500 bg-rose-500 text-white"
-                : isDark
-                  ? "border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
-                  : "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                ? "border-danger bg-danger text-accent-fg"
+                : "border-danger-border bg-danger-soft text-danger-text hover:bg-danger hover:text-accent-fg"
             }`}
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -297,13 +286,7 @@ export function HistoryPage() {
       </div>
 
       {/* Sub-tab Switcher */}
-      <div
-        className={`inline-flex rounded-xl border p-1 ${
-          isDark
-            ? "border-slate-800 bg-slate-900/70"
-            : "border-slate-200 bg-slate-100/80"
-        }`}
-      >
+      <div className="inline-flex rounded-lg border border-line bg-surface-subtle p-0.5">
         <button
           type="button"
           onClick={() => {
@@ -311,15 +294,15 @@ export function HistoryPage() {
             setSubTab("chat");
             setConfirmClear(false);
           }}
-          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+          className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
             subTab === "chat"
-              ? isDark
-                ? "bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30"
-                : "bg-white text-sky-700 shadow-xs ring-1 ring-slate-200"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-surface-active text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-line"
+              : "text-ink-secondary hover:text-ink"
           }`}
         >
-          <MessageSquare className="h-3.5 w-3.5" />
+          <MessageSquare
+            className={`h-3.5 w-3.5 ${subTab === "chat" ? "text-accent-text" : "text-ink-muted"}`}
+          />
           <span>Conversation ({entries.length})</span>
         </button>
 
@@ -330,22 +313,22 @@ export function HistoryPage() {
             setSubTab("audit");
             setConfirmClear(false);
           }}
-          className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+          className={`inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-xs font-medium transition ${
             subTab === "audit"
-              ? isDark
-                ? "bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/30"
-                : "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200"
-              : "text-slate-400 hover:text-slate-200"
+              ? "bg-surface-active text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)] ring-1 ring-line"
+              : "text-ink-secondary hover:text-ink"
           }`}
         >
-          <ShieldCheck className="h-3.5 w-3.5" />
+          <ShieldCheck
+            className={`h-3.5 w-3.5 ${subTab === "audit" ? "text-agent-text" : "text-ink-muted"}`}
+          />
           <span>Audit Log ({auditEntries.length})</span>
         </button>
       </div>
 
       {/* Search Bar */}
       <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-ink-muted" />
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -354,88 +337,74 @@ export function HistoryPage() {
               ? "Search messages, moods, or model IDs..."
               : "Search tools, actions, statuses, or results..."
           }
-          className={`w-full rounded-xl border py-2.5 pr-4 pl-10 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+          className="w-full rounded-lg border border-line-strong bg-surface py-2 pr-4 pl-10 text-[13px] text-ink placeholder-ink-muted outline-none focus:border-accent"
         />
       </div>
 
       {loading ? (
-        <div className={`rounded-2xl border p-12 text-center text-sm text-slate-400 ${cardBg}`}>
+        <div className="rounded-xl border border-line bg-surface p-12 text-center text-xs text-ink-muted">
           Loading logs...
         </div>
       ) : subTab === "chat" ? (
         filteredChat.length === 0 ? (
-          <div
-            className={`flex flex-col items-center justify-center rounded-2xl border py-16 text-center ${cardBg}`}
-          >
-            <History className="h-10 w-10 text-slate-500" />
-            <p className="mt-3 text-sm font-medium">
+          <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-surface py-16 text-center">
+            <History className="h-8 w-8 text-ink-muted/60" />
+            <p className="mt-3 text-sm font-medium text-ink">
               {entries.length === 0 ? "No conversation history yet" : "No matching messages"}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-ink-muted">
               {entries.length === 0
                 ? "Click Start PeekChan and send a message from the overlay to begin chatting."
                 : "Try a different search keyword."}
             </p>
           </div>
         ) : (
-          <div
-            className={`divide-y rounded-2xl border ${cardBg} ${
-              isDark ? "divide-slate-800/70" : "divide-slate-200"
-            }`}
-          >
+          <div className="divide-y divide-line rounded-xl border border-line bg-surface">
             {filteredChat.slice(0, visibleLimit).map((entry) => {
               const isUser = entry.role === "user";
               const timeLabel = formatTimestamp(entry.timestamp);
               return (
                 <div key={entry.id} className="flex items-start gap-3 p-4">
                   <div
-                    className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
                       isUser
-                        ? "bg-slate-700/60 text-slate-200"
-                        : "bg-sky-500/15 text-sky-400 ring-1 ring-sky-400/25"
+                        ? "border-line bg-surface-subtle text-ink-secondary"
+                        : "border-accent-border bg-accent-soft text-accent-text"
                     }`}
                   >
-                    {isUser ? <User className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+                    {isUser ? <User className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-semibold">{isUser ? "You" : "PeekChan"}</span>
+                      <span className="font-semibold text-ink">
+                        {isUser ? "You" : "PeekChan"}
+                      </span>
                       {entry.mood && (
-                        <span className="rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-400">
-                          mood:{entry.mood}
+                        <span className="rounded border border-accent-border bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] text-accent-text">
+                          {entry.mood}
                         </span>
                       )}
                       {entry.model && (
-                        <span
-                          className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                            isDark
-                              ? "bg-slate-800/70 text-slate-400"
-                              : "bg-slate-100 text-slate-600"
-                          }`}
-                        >
+                        <span className="rounded border border-line bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                           {entry.model}
                         </span>
                       )}
-                      <span className="ml-auto text-[11px] text-slate-500">{timeLabel}</span>
+                      <span className="ml-auto text-[11px] text-ink-muted">{timeLabel}</span>
                       <button
                         type="button"
                         onClick={() => void handleCopyMessage(entry.id, entry.text)}
                         title="Copy message"
                         aria-label="Copy message"
-                        className={`rounded-md p-1 transition ${
-                          isDark
-                            ? "text-slate-500 hover:bg-slate-800 hover:text-sky-300"
-                            : "text-slate-400 hover:bg-slate-100 hover:text-sky-600"
-                        }`}
+                        className="rounded p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink"
                       >
                         {copiedId === entry.id ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
+                          <Check className="h-3 w-3 text-ok-text" />
                         ) : (
                           <Copy className="h-3 w-3" />
                         )}
                       </button>
                     </div>
-                    <p className="mt-1.5 text-sm leading-relaxed whitespace-pre-wrap">
+                    <p className="mt-1.5 text-[13px] leading-relaxed whitespace-pre-wrap text-ink">
                       {entry.text}
                     </p>
                   </div>
@@ -447,11 +416,7 @@ export function HistoryPage() {
                 <button
                   type="button"
                   onClick={() => setVisibleLimit((n) => n + HISTORY_PAGE_SIZE)}
-                  className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition ${
-                    isDark
-                      ? "bg-slate-800 text-sky-300 hover:bg-slate-700"
-                      : "bg-slate-100 text-sky-700 hover:bg-slate-200"
-                  }`}
+                  className="rounded-lg border border-line-strong bg-surface-subtle px-4 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
                 >
                   Show more ({filteredChat.length - visibleLimit} remaining)
                 </button>
@@ -460,54 +425,52 @@ export function HistoryPage() {
           </div>
         )
       ) : filteredAudit.length === 0 ? (
-        <div
-          className={`flex flex-col items-center justify-center rounded-2xl border py-16 text-center ${cardBg}`}
-        >
-          <Activity className="h-10 w-10 text-slate-500" />
-          <p className="mt-3 text-sm font-medium">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-surface py-16 text-center">
+          <Activity className="h-8 w-8 text-ink-muted/60" />
+          <p className="mt-3 text-sm font-medium text-ink">
             {auditEntries.length === 0
               ? "No Computer-Use actions recorded yet"
               : "No matching audit entries"}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-ink-muted">
             {auditEntries.length === 0
               ? "Every desktop observation, click, keystroke, confirmation, and kill-switch event is audited here."
               : "Try a different search keyword."}
           </p>
         </div>
       ) : (
-        <div
-          className={`divide-y rounded-2xl border ${cardBg} ${
-            isDark ? "divide-slate-800/70" : "divide-slate-200"
-          }`}
-        >
+        <div className="divide-y divide-line rounded-xl border border-line bg-surface">
           {filteredAudit.slice(0, visibleLimit).map((item) => {
             const statusClass =
               item.status === "executed"
-                ? "bg-emerald-500/15 text-emerald-400"
+                ? "border-ok-border bg-ok-soft text-ok-text"
                 : item.status === "denied" || item.status === "blocked"
-                  ? "bg-amber-500/15 text-amber-400"
-                  : "bg-rose-500/15 text-rose-400";
+                  ? "border-warn-border bg-warn-soft text-warn-text"
+                  : "border-danger-border bg-danger-soft text-danger-text";
 
             return (
               <div key={item.id} className="space-y-1.5 p-4 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono font-semibold text-indigo-400">{item.tool_name}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${statusClass}`}>
+                  <span className="font-mono font-semibold text-agent-text">
+                    {item.tool_name}
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase ${statusClass}`}
+                  >
                     {item.status}
                   </span>
-                  <span className="text-[11px] text-slate-400">
-                    {item.risk_level.replace("_", " ")} &bull; {item.confirmation}
-                    {item.duration_ms > 0 ? ` • ${item.duration_ms}ms` : ""}
+                  <span className="text-[11px] text-ink-muted">
+                    {item.risk_level.replace("_", " ")} &middot; {item.confirmation}
+                    {item.duration_ms > 0 ? ` · ${item.duration_ms}ms` : ""}
                   </span>
-                  <span className="ml-auto text-[11px] text-slate-500">
+                  <span className="ml-auto text-[11px] text-ink-muted">
                     {formatTimestamp(item.timestamp)}
                   </span>
                 </div>
 
-                <p className="text-sm font-medium">{item.summary}</p>
+                <p className="text-[13px] font-medium text-ink">{item.summary}</p>
                 {item.result_preview && (
-                  <p className="text-xs text-slate-400">{item.result_preview}</p>
+                  <p className="text-xs text-ink-secondary">{item.result_preview}</p>
                 )}
                 {item.arguments_json && item.arguments_json !== "{}" && (
                   <div className="pt-0.5">
@@ -516,23 +479,19 @@ export function HistoryPage() {
                       onClick={() =>
                         setExpandedAuditId((prev) => (prev === item.id ? null : item.id))
                       }
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-400 hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-accent-text hover:underline"
                     >
                       {expandedAuditId === item.id ? (
                         <ChevronDown className="h-3 w-3" />
                       ) : (
                         <ChevronRight className="h-3 w-3" />
                       )}
-                      <span>{expandedAuditId === item.id ? "Hide arguments" : "Inspect arguments"}</span>
+                      <span>
+                        {expandedAuditId === item.id ? "Hide arguments" : "Inspect arguments"}
+                      </span>
                     </button>
                     {expandedAuditId === item.id && (
-                      <pre
-                        className={`mt-1.5 overflow-x-auto rounded-lg border p-2 font-mono text-[11px] ${
-                          isDark
-                            ? "border-slate-800 bg-slate-950/80 text-slate-300"
-                            : "border-slate-200 bg-slate-50 text-slate-700"
-                        }`}
-                      >
+                      <pre className="mt-1.5 overflow-x-auto rounded-lg border border-line bg-surface-subtle p-2.5 font-mono text-[11px] text-ink-secondary">
                         {item.arguments_json}
                       </pre>
                     )}
@@ -546,11 +505,7 @@ export function HistoryPage() {
               <button
                 type="button"
                 onClick={() => setVisibleLimit((n) => n + HISTORY_PAGE_SIZE)}
-                className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition ${
-                  isDark
-                    ? "bg-slate-800 text-indigo-300 hover:bg-slate-700"
-                    : "bg-slate-100 text-indigo-700 hover:bg-slate-200"
-                }`}
+                className="rounded-lg border border-line-strong bg-surface-subtle px-4 py-1.5 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
               >
                 Show more ({filteredAudit.length - visibleLimit} remaining)
               </button>

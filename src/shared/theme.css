@@ -1,0 +1,247 @@
+/* PeekChan — Sumi & Washi Studio Design System
+ * Grounded warm neutrals paired with Aiiro (Japanese indigo) inspired by
+ * PeekChan's character palette. Zero neon glows, zero gradients.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 4-step warm Washi paper surface ladder */
+  --pc-canvas: #f4f1eb;
+  --pc-sidebar: #ece7de;
+  --pc-surface: #faf8f4;
+  --pc-surface-subtle: #f0ece3;
+  --pc-surface-hover: #e6e0d5;
+  --pc-surface-active: #ffffff;
+
+  /* Structural hairline borders */
+  --pc-line: #dfd9cd;
+  --pc-line-strong: #c9c1b3;
+
+  /* Sumi ink text hierarchy */
+  --pc-ink: #1e1c19;
+  --pc-ink-secondary: #5c574f;
+  --pc-ink-muted: #7a736a;
+
+  /* Primary Accent — Aiiro (Japanese Indigo) */
+  --pc-accent: #3b5c8e;
+  --pc-accent-hover: #314f7c;
+  --pc-accent-fg: #faf8f4;
+  --pc-accent-soft: rgba(59, 92, 142, 0.1);
+  --pc-accent-border: rgba(59, 92, 142, 0.28);
+  --pc-accent-text: #314f7c;
+
+  /* Semantic Status (Muted Natural Pigments) */
+  --pc-ok: #36734e;
+  --pc-ok-soft: rgba(54, 115, 78, 0.11);
+  --pc-ok-border: rgba(54, 115, 78, 0.28);
+  --pc-ok-text: #2a5d3e;
+
+  --pc-warn: #a66720;
+  --pc-warn-soft: rgba(166, 103, 32, 0.11);
+  --pc-warn-border: rgba(166, 103, 32, 0.28);
+  --pc-warn-text: #8a5316;
+
+  --pc-danger: #ad3c44;
+  --pc-danger-soft: rgba(173, 60, 68, 0.1);
+  --pc-danger-border: rgba(173, 60, 68, 0.28);
+  --pc-danger-text: #942f37;
+
+  /* Computer-Use Secondary Accent (Dusty Sakura-Plum) */
+  --pc-agent: #874b5a;
+  --pc-agent-soft: rgba(135, 75, 90, 0.11);
+  --pc-agent-border: rgba(135, 75, 90, 0.28);
+  --pc-agent-text: #743c4a;
+
+  /* Overlay floating surfaces (Washi paper crisp card over wallpaper) */
+  --pc-overlay-bg: rgba(250, 248, 244, 0.96);
+  --pc-overlay-bg-strong: rgba(244, 241, 235, 0.98);
+  --pc-overlay-border: rgba(190, 181, 166, 0.85);
+  --pc-overlay-shadow: 0 10px 28px -6px rgba(30, 28, 25, 0.18), 0 2px 6px rgba(30, 28, 25, 0.08);
+
+  /* Architectural studio mat dot color */
+  --pc-dot: rgba(30, 28, 25, 0.09);
+  --pc-scrollbar: rgba(122, 115, 106, 0.28);
+  --pc-scrollbar-hover: rgba(122, 115, 106, 0.48);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* 4-step warm Sumi charcoal surface ladder */
+  --pc-canvas: #131312;
+  --pc-sidebar: #181715;
+  --pc-surface: #1e1d1b;
+  --pc-surface-subtle: #161513;
+  --pc-surface-hover: #262522;
+  --pc-surface-active: #2e2c28;
+
+  /* Structural hairline borders */
+  --pc-line: #2c2a27;
+  --pc-line-strong: #3d3a35;
+
+  /* Warm paper ink hierarchy */
+  --pc-ink: #f2efe9;
+  --pc-ink-secondary: #a8a298;
+  --pc-ink-muted: #827c73;
+
+  /* Primary Accent — Aiiro (Japanese Indigo) */
+  --pc-accent: #4c6fa3;
+  --pc-accent-hover: #5a7fb5;
+  --pc-accent-fg: #faf8f4;
+  --pc-accent-soft: rgba(76, 111, 163, 0.16);
+  --pc-accent-border: rgba(114, 148, 198, 0.34);
+  --pc-accent-text: #95b3de;
+
+  /* Semantic Status (Muted Natural Pigments) */
+  --pc-ok: #4d8a64;
+  --pc-ok-soft: rgba(77, 138, 100, 0.15);
+  --pc-ok-border: rgba(108, 173, 132, 0.32);
+  --pc-ok-text: #86c09a;
+
+  --pc-warn: #be823c;
+  --pc-warn-soft: rgba(190, 130, 60, 0.15);
+  --pc-warn-border: rgba(214, 158, 92, 0.32);
+  --pc-warn-text: #dfb074;
+
+  --pc-danger: #bc4d54;
+  --pc-danger-soft: rgba(188, 77, 84, 0.15);
+  --pc-danger-border: rgba(214, 112, 118, 0.34);
+  --pc-danger-text: #e28c92;
+
+  /* Computer-Use Secondary Accent (Dusty Sakura-Plum) */
+  --pc-agent: #9e6170;
+  --pc-agent-soft: rgba(158, 97, 112, 0.16);
+  --pc-agent-border: rgba(188, 128, 142, 0.34);
+  --pc-agent-text: #d7a0ac;
+
+  /* Overlay floating surfaces (Sumi charcoal matte card over wallpaper) */
+  --pc-overlay-bg: rgba(26, 25, 23, 0.95);
+  --pc-overlay-bg-strong: rgba(20, 19, 17, 0.97);
+  --pc-overlay-border: rgba(66, 63, 57, 0.9);
+  --pc-overlay-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32);
+
+  /* Architectural studio mat dot color */
+  --pc-dot: rgba(242, 239, 233, 0.075);
+  --pc-scrollbar: rgba(168, 162, 152, 0.22);
+  --pc-scrollbar-hover: rgba(168, 162, 152, 0.42);
+}
+
+@theme inline {
+  --color-canvas: var(--pc-canvas);
+  --color-sidebar: var(--pc-sidebar);
+  --color-surface: var(--pc-surface);
+  --color-surface-subtle: var(--pc-surface-subtle);
+  --color-surface-hover: var(--pc-surface-hover);
+  --color-surface-active: var(--pc-surface-active);
+  --color-line: var(--pc-line);
+  --color-line-strong: var(--pc-line-strong);
+  --color-ink: var(--pc-ink);
+  --color-ink-secondary: var(--pc-ink-secondary);
+  --color-ink-muted: var(--pc-ink-muted);
+
+  --color-accent: var(--pc-accent);
+  --color-accent-hover: var(--pc-accent-hover);
+  --color-accent-fg: var(--pc-accent-fg);
+  --color-accent-soft: var(--pc-accent-soft);
+  --color-accent-border: var(--pc-accent-border);
+  --color-accent-text: var(--pc-accent-text);
+
+  --color-ok: var(--pc-ok);
+  --color-ok-soft: var(--pc-ok-soft);
+  --color-ok-border: var(--pc-ok-border);
+  --color-ok-text: var(--pc-ok-text);
+
+  --color-warn: var(--pc-warn);
+  --color-warn-soft: var(--pc-warn-soft);
+  --color-warn-border: var(--pc-warn-border);
+  --color-warn-text: var(--pc-warn-text);
+
+  --color-danger: var(--pc-danger);
+  --color-danger-soft: var(--pc-danger-soft);
+  --color-danger-border: var(--pc-danger-border);
+  --color-danger-text: var(--pc-danger-text);
+
+  --color-agent: var(--pc-agent);
+  --color-agent-soft: var(--pc-agent-soft);
+  --color-agent-border: var(--pc-agent-border);
+  --color-agent-text: var(--pc-agent-text);
+}
+
+/* Architectural studio mat background for the character stage */
+.pc-studio-mat {
+  background-color: var(--pc-surface-subtle);
+  background-image: radial-gradient(var(--pc-dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+/* Tactile keyboard shortcut keycap */
+.pc-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid var(--pc-line-strong);
+  border-bottom-width: 2px;
+  background-color: var(--pc-surface);
+  padding: 1px 5px;
+  font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--pc-ink-muted);
+}
+
+/* Floating overlay matte surface */
+.pc-overlay-card {
+  background-color: var(--pc-overlay-bg);
+  border: 1px solid var(--pc-overlay-border);
+  box-shadow: var(--pc-overlay-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.pc-overlay-card-strong {
+  background-color: var(--pc-overlay-bg-strong);
+  border: 1px solid var(--pc-overlay-border);
+  box-shadow: var(--pc-overlay-shadow);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+/* Tactile slim range sliders (replaces default bright browser sliders) */
+input[type="range"].pc-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--pc-line-strong);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].pc-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--pc-accent);
+  border: 2px solid var(--pc-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+
+input[type="range"].pc-range::-webkit-slider-thumb:hover {
+  background: var(--pc-accent-hover);
+  transform: scale(1.1);
+}
+
+input[type="range"].pc-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--pc-accent);
+  border: 2px solid var(--pc-surface);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}

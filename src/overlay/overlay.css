@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../shared/theme.css";
 
 @layer base {
   html,
@@ -12,7 +13,10 @@
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
-    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--pc-ink);
+    font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
   }
 
   button {
@@ -30,10 +34,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.32);
+  background: var(--pc-scrollbar);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.55);
+  background: var(--pc-scrollbar-hover);
 }

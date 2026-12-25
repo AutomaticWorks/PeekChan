@@ -105,7 +105,7 @@ const PROVIDER_DEFAULTS: Record<
 };
 
 const DEEPSEEK_QUICK_PRESETS = [
-  { id: "deepseek-flash", label: "deepseek-flash", badge: "Vision • Fast", vision: true },
+  { id: "deepseek-flash", label: "deepseek-flash", badge: "Vision · Fast", vision: true },
   { id: "deepseek-v4-pro", label: "deepseek-v4-pro", badge: "Flagship Reasoning", vision: false },
 ];
 
@@ -201,14 +201,6 @@ export function BrainSettings() {
   }, [config?.brain.max_tokens]);
 
   if (!config) return null;
-
-  const isDark = config.theme === "dark";
-  const cardBg = isDark
-    ? "border-slate-800/80 bg-slate-900/60"
-    : "border-slate-200 bg-white";
-  const inputBg = isDark
-    ? "border-slate-700 bg-slate-950 text-slate-100"
-    : "border-slate-300 bg-slate-50 text-slate-900";
 
   const presetMeta = PROVIDER_DEFAULTS[config.brain.provider];
 
@@ -357,8 +349,8 @@ export function BrainSettings() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold tracking-tight">Brain (LLM)</h2>
-          <p className="text-sm text-slate-400">
+          <h2 className="text-lg font-semibold tracking-tight text-ink">Brain (LLM)</h2>
+          <p className="text-[13px] text-ink-secondary">
             Configure your cloud or local model provider and API key.
           </p>
         </div>
@@ -367,7 +359,7 @@ export function BrainSettings() {
           type="button"
           onClick={() => void handleTestConnection()}
           disabled={testingConn}
-          className="inline-flex items-center gap-2 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-sky-500/20 transition hover:bg-sky-400 disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-medium text-accent-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:bg-accent-hover disabled:opacity-60"
         >
           {testingConn ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -380,15 +372,9 @@ export function BrainSettings() {
 
       {/* Connection Test Result Banner */}
       {testResult && (
-        <div
-          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${
-            isDark
-              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-              : "border-emerald-300 bg-emerald-50 text-emerald-800"
-          }`}
-        >
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-ok-border bg-ok-soft px-4 py-2.5 text-xs text-ok-text">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{testResult.message}</span>
           </div>
           <span className="shrink-0 font-mono text-[11px] opacity-80">
@@ -398,23 +384,17 @@ export function BrainSettings() {
       )}
 
       {testError && (
-        <div
-          className={`flex items-start gap-2 rounded-2xl border px-4 py-3 text-xs ${
-            isDark
-              ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
-              : "border-rose-300 bg-rose-50 text-rose-800"
-          }`}
-        >
-          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+        <div className="flex items-start gap-2 rounded-lg border border-danger-border bg-danger-soft px-4 py-2.5 text-xs text-danger-text">
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{testError}</span>
         </div>
       )}
 
       {/* Provider & Base URL */}
-      <div className={`space-y-4 rounded-2xl border p-5 ${cardBg}`}>
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-400">Provider</span>
+            <span className="text-xs font-medium text-ink-secondary">Provider</span>
             <select
               value={config.brain.provider}
               onChange={(e) => {
@@ -431,10 +411,10 @@ export function BrainSettings() {
                   },
                 }));
               }}
-              className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+              className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
             >
               {(Object.keys(PROVIDER_DEFAULTS) as LlmProviderKind[]).map((key) => (
-                <option key={key} value={key}>
+                <option key={key} value={key} className="bg-surface text-ink">
                   {PROVIDER_DEFAULTS[key].label}
                 </option>
               ))}
@@ -442,7 +422,7 @@ export function BrainSettings() {
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-400">Base URL</span>
+            <span className="text-xs font-medium text-ink-secondary">Base URL</span>
             <input
               value={config.brain.base_url}
               onChange={(e) => {
@@ -452,31 +432,27 @@ export function BrainSettings() {
                   brain: { ...c.brain, base_url: nextUrl },
                 }));
               }}
-              className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
+              className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 font-mono text-[13px] text-ink outline-none focus:border-accent"
             />
           </label>
         </div>
 
         {/* Secure OS Keychain API Key Card */}
-        <div
-          className={`space-y-2.5 rounded-xl border p-3.5 ${
-            isDark ? "border-slate-800 bg-slate-950/60" : "border-slate-200 bg-slate-50/70"
-          }`}
-        >
+        <div className="space-y-2.5 rounded-lg border border-line bg-surface-subtle p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <KeyRound className="h-3.5 w-3.5 text-sky-400" />
+            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+              <KeyRound className="h-3.5 w-3.5 text-ink-muted" />
               <span>API Key ({presetMeta.label})</span>
             </div>
 
             {keyStatus && (
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
                   keyStatus.has_key
-                    ? "bg-emerald-500/15 text-emerald-400"
+                    ? "border-ok-border bg-ok-soft text-ok-text"
                     : !keyStatus.requires_api_key
-                      ? "bg-sky-500/15 text-sky-400"
-                      : "bg-amber-500/15 text-amber-400"
+                      ? "border-accent-border bg-accent-soft text-accent-text"
+                      : "border-warn-border bg-warn-soft text-warn-text"
                 }`}
               >
                 <ShieldCheck className="h-3 w-3" />
@@ -512,13 +488,13 @@ export function BrainSettings() {
                     ? "Enter a new key to replace stored key..."
                     : presetMeta.keyPlaceholder
                 }
-                className={`w-full rounded-xl border py-2 pr-9 pl-3 font-mono text-xs outline-none focus:border-sky-500 ${inputBg}`}
+                className="w-full rounded-lg border border-line-strong bg-surface py-1.5 pr-9 pl-3 font-mono text-xs text-ink placeholder-ink-muted outline-none focus:border-accent"
               />
               <button
                 type="button"
                 onClick={() => setShowKey((v) => !v)}
                 aria-label={showKey ? "Hide API key" : "Show API key"}
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-ink-muted hover:text-ink"
               >
                 {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
@@ -528,7 +504,7 @@ export function BrainSettings() {
               type="button"
               onClick={() => void handleSaveApiKey()}
               disabled={savingKey || !keyInput.trim()}
-              className="rounded-xl bg-sky-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-sky-400 disabled:opacity-40"
+              className="rounded-lg bg-accent px-3.5 py-1.5 text-xs font-medium text-accent-fg transition hover:bg-accent-hover disabled:opacity-40"
             >
               Save Key
             </button>
@@ -540,31 +516,28 @@ export function BrainSettings() {
                 disabled={savingKey}
                 title="Remove stored key"
                 aria-label="Remove stored API key"
-                className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-2 text-rose-400 transition hover:bg-rose-500/20"
+                className="rounded-lg border border-danger-border bg-danger-soft p-1.5 text-danger-text transition hover:bg-danger hover:text-accent-fg"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
-          <p className="text-[11px] text-slate-400">
-            Keys are stored in your OS Keychain (never saved inside <code>config.json</code>).
+          <p className="text-[11px] text-ink-muted">
+            Keys are stored in your OS Keychain (never saved inside{" "}
+            <code className="font-mono text-ink-secondary">config.json</code>).
           </p>
         </div>
 
         {/* Model Selection & Discovery */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-400">Model</span>
+            <span className="text-xs font-medium text-ink-secondary">Model</span>
 
             <button
               type="button"
               onClick={() => void handleFetchModels()}
               disabled={loadingModels}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                isDark
-                  ? "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-              }`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-surface-subtle px-2.5 py-1 text-xs font-medium text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
             >
               <RefreshCw className={`h-3 w-3 ${loadingModels ? "animate-spin" : ""}`} />
               <span>
@@ -594,22 +567,14 @@ export function BrainSettings() {
                         },
                       }))
                     }
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition ${
                       selected
-                        ? isDark
-                          ? "border-sky-500 bg-sky-500/15 text-sky-300"
-                          : "border-sky-500 bg-sky-50 text-sky-700"
-                        : isDark
-                          ? "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700"
-                          : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300"
+                        ? "border-accent-border bg-accent-soft text-accent-text"
+                        : "border-line bg-surface-subtle text-ink-secondary hover:border-line-strong hover:text-ink"
                     }`}
                   >
-                    <span className="font-mono font-semibold">{p.label}</span>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] ${
-                        isDark ? "bg-slate-800/70 text-slate-400" : "bg-slate-200/80 text-slate-600"
-                      }`}
-                    >
+                    <span className="font-mono font-medium">{p.label}</span>
+                    <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted">
                       {p.badge}
                     </span>
                   </button>
@@ -634,13 +599,13 @@ export function BrainSettings() {
                   },
                 }));
               }}
-              className={`w-full rounded-xl border px-3 py-2 text-xs outline-none focus:border-sky-500 ${inputBg}`}
+              className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 text-xs text-ink outline-none focus:border-accent"
             >
-              <option value="" disabled>
+              <option value="" disabled className="bg-surface text-ink-muted">
                 Select from {models.length} discovered models...
               </option>
               {models.map((m) => (
-                <option key={m.id} value={m.id}>
+                <option key={m.id} value={m.id} className="bg-surface text-ink">
                   {m.id}
                   {m.supports_vision ? " [Vision]" : ""}
                   {m.supports_reasoning ? " [Reasoning]" : ""}
@@ -661,14 +626,10 @@ export function BrainSettings() {
                 }));
               }}
               placeholder="e.g. deepseek-flash"
-              className={`flex-1 rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
+              className="flex-1 rounded-lg border border-line-strong bg-surface-subtle px-3 py-2 font-mono text-[13px] text-ink placeholder-ink-muted outline-none focus:border-accent"
             />
 
-            <label
-              className={`inline-flex cursor-pointer items-center gap-2 text-xs ${
-                isDark ? "text-slate-300" : "text-slate-700"
-              }`}
-            >
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-ink-secondary">
               <input
                 type="checkbox"
                 checked={config.brain.supports_vision}
@@ -678,7 +639,7 @@ export function BrainSettings() {
                     brain: { ...c.brain, supports_vision: e.target.checked },
                   }))
                 }
-                className="h-4 w-4 rounded accent-sky-500"
+                className="h-4 w-4 rounded accent-accent"
               />
               <span>Model supports Vision</span>
             </label>
@@ -687,37 +648,33 @@ export function BrainSettings() {
       </div>
 
       {/* Collapsible Generation Parameters */}
-      <div className={`rounded-2xl border ${cardBg}`}>
+      <div className="rounded-xl border border-line bg-surface">
         <button
           type="button"
           onClick={() => setShowGenParams((v) => !v)}
-          className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left"
+          className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition hover:bg-surface-hover/40"
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <SlidersHorizontal className="h-4 w-4 shrink-0 text-sky-400" />
-            <span className="text-xs font-semibold">Generation Parameters</span>
-            <span className="truncate text-xs text-slate-400">
-              Temp {config.brain.temperature.toFixed(2)} &bull; {config.brain.max_tokens} max tokens
-              &bull; Reasoning {config.brain.reasoning_effort ?? "off"}
+            <SlidersHorizontal className="h-4 w-4 shrink-0 text-ink-muted" />
+            <span className="text-xs font-semibold text-ink">Generation Parameters</span>
+            <span className="truncate text-xs text-ink-muted">
+              Temp {config.brain.temperature.toFixed(2)} &middot; {config.brain.max_tokens} max
+              tokens &middot; Reasoning {config.brain.reasoning_effort ?? "off"}
             </span>
           </div>
           {showGenParams ? (
-            <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronUp className="h-4 w-4 shrink-0 text-ink-muted" />
           ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+            <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted" />
           )}
         </button>
 
         {showGenParams && (
-          <div
-            className={`grid grid-cols-1 gap-4 border-t p-5 sm:grid-cols-3 ${
-              isDark ? "border-slate-800/80" : "border-slate-200"
-            }`}
-          >
+          <div className="grid grid-cols-1 gap-4 border-t border-line p-5 sm:grid-cols-3">
             <div>
               <div className="flex items-center justify-between text-xs font-medium">
-                <span className="text-slate-400">Temperature</span>
-                <span className="font-mono text-sky-400">
+                <span className="text-ink-secondary">Temperature</span>
+                <span className="font-mono text-ink">
                   {config.brain.temperature.toFixed(2)}
                 </span>
               </div>
@@ -734,12 +691,12 @@ export function BrainSettings() {
                     brain: { ...c.brain, temperature: temp },
                   }));
                 }}
-                className="mt-2.5 w-full accent-sky-500"
+                className="pc-range mt-3 w-full"
               />
             </div>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-400">Max Tokens</span>
+              <span className="text-xs font-medium text-ink-secondary">Max Tokens</span>
               <input
                 type="number"
                 min={64}
@@ -763,13 +720,13 @@ export function BrainSettings() {
                     commitMaxTokens(maxTokensDraft);
                   }
                 }}
-                className={`w-full rounded-xl border px-3 py-2 font-mono text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-1.5 font-mono text-[13px] text-ink outline-none focus:border-accent"
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="flex items-center gap-1 text-xs font-medium text-slate-400">
-                <Sparkles className="h-3 w-3 text-sky-400" />
+              <span className="flex items-center gap-1 text-xs font-medium text-ink-secondary">
+                <Sparkles className="h-3 w-3 text-ink-muted" />
                 <span>Reasoning Effort</span>
               </span>
               <select
@@ -784,12 +741,20 @@ export function BrainSettings() {
                     },
                   }));
                 }}
-                className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
+                className="w-full rounded-lg border border-line-strong bg-surface-subtle px-3 py-1.5 text-[13px] text-ink outline-none focus:border-accent"
               >
-                <option value="off">Off (Default / Fast)</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
+                <option value="off" className="bg-surface text-ink">
+                  Off (Default / Fast)
+                </option>
+                <option value="low" className="bg-surface text-ink">
+                  Low
+                </option>
+                <option value="medium" className="bg-surface text-ink">
+                  Medium
+                </option>
+                <option value="high" className="bg-surface text-ink">
+                  High
+                </option>
               </select>
             </label>
           </div>
