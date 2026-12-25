@@ -6,6 +6,7 @@ pub mod config;
 pub mod llm;
 pub mod stt;
 pub mod tts;
+pub mod updater;
 pub mod windows;
 
 use std::path::PathBuf;
@@ -23,6 +24,7 @@ use crate::config::AppConfig;
 use crate::llm::secrets::SecretStore;
 use crate::stt::SttManager;
 use crate::tts::TtsManager;
+use crate::updater::UpdaterManager;
 use crate::windows::{DASHBOARD_LABEL, OVERLAY_LABEL};
 
 pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -58,6 +60,7 @@ pub struct AppState {
     pub tts: Arc<TtsManager>,
     pub stt: Arc<SttManager>,
     pub computer_use: Arc<ComputerUseManager>,
+    pub updater: Arc<UpdaterManager>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -99,6 +102,7 @@ pub fn run() {
             let tts = Arc::new(TtsManager::new(&app_data_dir));
             let stt = Arc::new(SttManager::new(&app_data_dir, Arc::clone(&tts)));
             let computer_use = Arc::new(ComputerUseManager::new(&app_data_dir));
+            let updater = Arc::new(UpdaterManager::new(&app_data_dir));
 
             app.manage(AppState {
                 app_data_dir,
@@ -109,6 +113,7 @@ pub fn run() {
                 tts,
                 stt: Arc::clone(&stt),
                 computer_use,
+                updater,
             });
 
             // Register global Push-to-Talk & Emergency Kill-Switch shortcuts asynchronously
@@ -213,6 +218,11 @@ pub fn run() {
             commands::open_os_permission_settings,
             commands::test_desktop_observation,
             commands::trigger_emergency_stop,
+            commands::get_app_version,
+            commands::check_for_updates,
+            commands::install_update,
+            commands::cancel_update_download,
+            commands::open_update_release_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running PeekChan");
@@ -270,6 +280,7 @@ fn setup_system_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                 state.computer_use.emergency_stop(app, false);
                 state.tts.stop_and_clear(None);
                 state.stt.stop_all_capture(None);
+                state.updater.cancel_download();
                 app.exit(0);
             }
             _ => {}

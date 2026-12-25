@@ -457,3 +457,32 @@ export interface DesktopObservationTestResult {
   accessibility_note: string | null;
   duration_ms: number;
 }
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at: string | null;
+  asset_name: string | null;
+  asset_size_bytes: number | null;
+  can_auto_install: boolean;
+}
+
+export interface UpdateDownloadProgressPayload {
+  status: "downloading" | "verifying" | "launching" | "completed" | "cancelled" | "error" | string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number;
+  speed_bps: number;
+  message: string;
+}
+
+export interface UpdateInstallOutcome {
+  action: "installer_launched" | "opened_release_page" | "downloaded_to_disk" | string;
+  message: string;
+  installer_path: string | null;
+  will_exit: boolean;
+}
