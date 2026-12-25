@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useShallow } from "zustand/react/shallow";
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -84,6 +86,8 @@ export function SttVoiceInputPanel() {
   const [confirmDeleteModelId, setConfirmDeleteModelId] = useState<string | null>(
     null,
   );
+  const [licenseModalModel, setLicenseModalModel] =
+    useState<SttModelCatalogEntry | null>(null);
   const [showVadTuning, setShowVadTuning] = useState(false);
 
   // HTTP STT API Key state
@@ -93,42 +97,90 @@ export function SttVoiceInputPanel() {
   const [httpKeyDraft, setHttpKeyDraft] = useState("");
   const [savingHttpKey, setSavingHttpKey] = useState(false);
 
-  const loadModels = useCallback(async () => {
-    try {
-      const list = await tauriClient.listSttModels();
-      setSttModels(list);
-    } catch (err) {
-      pushToast(`Failed to load STT models: ${String(err)}`, "error");
-    }
-  }, [pushToast]);
+  const mountedRef = useRef(true);
+  const modelsSeqRef = useRef(0);
+  const micsSeqRef = useRef(0);
+  const micTestingRef = useRef(false);
+  const confirmDeleteTimerRef = useRef<number | null>(null);
 
-  const loadMics = useCallback(async () => {
-    setRefreshingMics(true);
-    try {
-      const list = await tauriClient.listMicDevices();
-      setMics(list);
-    } catch {
-      setMics([]);
-    } finally {
-      setRefreshingMics(false);
+  const clearConfirmDeleteTimer = useCallback(() => {
+    if (confirmDeleteTimerRef.current !== null) {
+      window.clearTimeout(confirmDeleteTimerRef.current);
+      confirmDeleteTimerRef.current = null;
     }
   }, []);
 
   useEffect(() => {
+    micTestingRef.current = micTesting;
+  }, [micTesting]);
+
+  useEffect(() => {
+    if (!licenseModalModel) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLicenseModalModel(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [licenseModalModel]);
+
+  const loadModels = useCallback(async () => {
+    const seq = ++modelsSeqRef.current;
+    try {
+      const list = await tauriClient.listSttModels();
+      if (mountedRef.current && seq === modelsSeqRef.current) {
+        setSttModels(list);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        pushToast(`Failed to load STT models: ${String(err)}`, "error");
+      }
+    }
+  }, [pushToast]);
+
+  const loadMics = useCallback(async () => {
+    const seq = ++micsSeqRef.current;
+    setRefreshingMics(true);
+    try {
+      const list = await tauriClient.listMicDevices();
+      if (mountedRef.current && seq === micsSeqRef.current) {
+        setMics(list);
+      }
+    } catch {
+      if (mountedRef.current && seq === micsSeqRef.current) {
+        setMics([]);
+      }
+    } finally {
+      if (mountedRef.current && seq === micsSeqRef.current) {
+        setRefreshingMics(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    let disposed = false;
+    let shortcutUpdatedByEvent = false;
     void loadModels();
     void loadMics();
     void tauriClient
       .getShortcutStatus()
-      .then(setShortcutStatus)
+      .then((st) => {
+        if (!disposed && !shortcutUpdatedByEvent) setShortcutStatus(st);
+      })
       .catch(() => {});
     void tauriClient
       .getHttpSttApiKeyStatus()
-      .then(setHttpKeyStatus)
+      .then((st) => {
+        if (!disposed) setHttpKeyStatus(st);
+      })
       .catch(() => {});
 
     const unlisteners: Array<() => void> = [];
-    void Promise.all([
+    void Promise.allSettled([
       tauriClient.onSttModelDownloadProgress((payload) => {
+        if (disposed) return;
         setDownloads((prev) => ({ ...prev, [payload.model_id]: payload }));
         if (payload.status === "completed") {
           pushToast(`Voice input model ready: ${payload.model_id}`, "success");
@@ -138,28 +190,48 @@ export function SttVoiceInputPanel() {
         }
       }),
       tauriClient.onSttModelsUpdated(() => {
-        void loadModels();
+        if (!disposed) void loadModels();
       }),
       tauriClient.onSttState((st) => {
+        if (disposed) return;
         setSttState(st);
         if (st.state !== "mic_testing") setMicTesting(false);
         if (st.state !== "recording_ptt") setRecordingTest(false);
       }),
       tauriClient.onSttTranscript((tr) => {
-        setLastTranscript(tr);
+        if (!disposed) setLastTranscript(tr);
       }),
-      tauriClient.onSttError((err) => {
-        setRecordingTest(false);
-        pushToast(err, "error");
+      tauriClient.onSttError(() => {
+        // App.tsx already surfaces global peekchan://stt-error toasts
+        if (!disposed) setRecordingTest(false);
       }),
-      tauriClient.onShortcutsUpdated((st) => setShortcutStatus(st)),
-    ]).then((fns) => unlisteners.push(...fns));
+      tauriClient.onShortcutsUpdated((st) => {
+        if (!disposed) {
+          shortcutUpdatedByEvent = true;
+          setShortcutStatus(st);
+        }
+      }),
+    ]).then((results) => {
+      const fns = results
+        .filter((r): r is PromiseFulfilledResult<() => void> => r.status === "fulfilled")
+        .map((r) => r.value);
+      if (disposed) {
+        fns.forEach((fn) => fn());
+      } else {
+        unlisteners.push(...fns);
+      }
+    });
 
     return () => {
+      disposed = true;
+      mountedRef.current = false;
+      clearConfirmDeleteTimer();
       unlisteners.forEach((fn) => fn());
-      void tauriClient.stopMicTest().catch(() => {});
+      if (micTestingRef.current) {
+        void tauriClient.stopMicTest().catch(() => {});
+      }
     };
-  }, [loadModels, loadMics, pushToast]);
+  }, [clearConfirmDeleteTimer, loadModels, loadMics, pushToast]);
 
   if (!config) return null;
 
@@ -207,7 +279,7 @@ export function SttVoiceInputPanel() {
     }
   };
 
-  const handleDownloadModel = async (model: SttModelCatalogEntry) => {
+  const beginDownloadModel = async (model: SttModelCatalogEntry) => {
     try {
       await tauriClient.downloadSttModel(model.id);
       pushToast(`Started downloading ${model.name}`, "info");
@@ -216,18 +288,35 @@ export function SttVoiceInputPanel() {
     }
   };
 
+  const handleRequestDownloadModel = (model: SttModelCatalogEntry) => {
+    if (model.requires_license_ack) {
+      setLicenseModalModel(model);
+    } else {
+      void beginDownloadModel(model);
+    }
+  };
+
   const handleCancelDownload = async (modelId: string) => {
-    await tauriClient.cancelSttModelDownload(modelId);
+    try {
+      await tauriClient.cancelSttModelDownload(modelId);
+    } catch (err) {
+      pushToast(`Failed to cancel download: ${String(err)}`, "error");
+    }
   };
 
   const handleDeleteModel = async (model: SttModelCatalogEntry) => {
     if (confirmDeleteModelId !== model.id) {
       setConfirmDeleteModelId(model.id);
-      window.setTimeout(() => {
-        setConfirmDeleteModelId((prev) => (prev === model.id ? null : prev));
+      clearConfirmDeleteTimer();
+      confirmDeleteTimerRef.current = window.setTimeout(() => {
+        confirmDeleteTimerRef.current = null;
+        if (mountedRef.current) {
+          setConfirmDeleteModelId((prev) => (prev === model.id ? null : prev));
+        }
       }, 4000);
       return;
     }
+    clearConfirmDeleteTimer();
     setConfirmDeleteModelId(null);
     try {
       await tauriClient.deleteSttModel(model.id);
@@ -282,23 +371,31 @@ export function SttVoiceInputPanel() {
   };
 
   const handleSaveHttpKey = async () => {
+    const trimmed = httpKeyDraft.trim();
+    if (!trimmed) return;
     setSavingHttpKey(true);
     try {
-      const st = await tauriClient.setHttpSttApiKey(httpKeyDraft);
-      setHttpKeyStatus(st);
-      setHttpKeyDraft("");
+      const st = await tauriClient.setHttpSttApiKey(trimmed);
+      if (mountedRef.current) {
+        setHttpKeyStatus(st);
+        setHttpKeyDraft("");
+      }
       pushToast("Saved HTTP STT API key securely", "success");
     } catch (err) {
       pushToast(String(err), "error");
     } finally {
-      setSavingHttpKey(false);
+      if (mountedRef.current) {
+        setSavingHttpKey(false);
+      }
     }
   };
 
   const handleDeleteHttpKey = async () => {
     try {
       const st = await tauriClient.deleteHttpSttApiKey();
-      setHttpKeyStatus(st);
+      if (mountedRef.current) {
+        setHttpKeyStatus(st);
+      }
       pushToast("Removed HTTP STT API key", "info");
     } catch (err) {
       pushToast(String(err), "error");
@@ -785,12 +882,13 @@ export function SttVoiceInputPanel() {
               <input
                 type="text"
                 value={config.voice.http_stt_url}
-                onChange={(e) =>
-                  void patchConfig((c) => ({
+                onChange={(e) => {
+                  const nextUrl = e.target.value;
+                  patchConfigDebounced((c) => ({
                     ...c,
-                    voice: { ...c.voice, http_stt_url: e.target.value },
-                  }))
-                }
+                    voice: { ...c.voice, http_stt_url: nextUrl },
+                  }));
+                }}
                 placeholder="https://api.openai.com/v1/audio/transcriptions"
                 className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
               />
@@ -801,12 +899,13 @@ export function SttVoiceInputPanel() {
               <input
                 type="text"
                 value={config.voice.http_stt_model}
-                onChange={(e) =>
-                  void patchConfig((c) => ({
+                onChange={(e) => {
+                  const nextModel = e.target.value;
+                  patchConfigDebounced((c) => ({
                     ...c,
-                    voice: { ...c.voice, http_stt_model: e.target.value },
-                  }))
-                }
+                    voice: { ...c.voice, http_stt_model: nextModel },
+                  }));
+                }}
                 placeholder="whisper-1"
                 className={`w-full rounded-xl border px-3 py-2 text-sm outline-none focus:border-sky-500 ${inputBg}`}
               />
@@ -834,6 +933,12 @@ export function SttVoiceInputPanel() {
                 type="password"
                 value={httpKeyDraft}
                 onChange={(e) => setHttpKeyDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleSaveHttpKey();
+                  }
+                }}
                 placeholder={
                   httpKeyStatus?.has_key
                     ? "Enter new key to replace saved key..."
@@ -991,7 +1096,7 @@ export function SttVoiceInputPanel() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => void handleDownloadModel(model)}
+                          onClick={() => handleRequestDownloadModel(model)}
                           className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ring-1 transition ${
                             isDark
                               ? "bg-sky-500/20 text-sky-300 ring-sky-400/30 hover:bg-sky-500/30"
@@ -1034,6 +1139,77 @@ export function SttVoiceInputPanel() {
           </div>
         </div>
       )}
+
+      {licenseModalModel &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+            onClick={() => setLicenseModalModel(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="stt-license-modal-title"
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-md space-y-4 rounded-2xl border p-5 shadow-2xl ${
+                isDark
+                  ? "border-slate-700 bg-slate-900 text-slate-100"
+                  : "border-slate-200 bg-white text-slate-900"
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-xl bg-amber-500/15 p-2 text-amber-400">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h4 id="stt-license-modal-title" className="text-sm font-bold">
+                    Upstream License Notice ({licenseModalModel.license_name})
+                  </h4>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {licenseModalModel.name} (~{licenseModalModel.size_mb} MB)
+                  </p>
+                </div>
+              </div>
+
+              <div
+                className={`rounded-xl border p-3 text-xs leading-relaxed ${
+                  isDark
+                    ? "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                    : "border-amber-300 bg-amber-50 text-amber-900"
+                }`}
+              >
+                {licenseModalModel.license_notice}
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLicenseModalModel(null)}
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
+                    isDark
+                      ? "border-slate-700 text-slate-300 hover:bg-slate-800"
+                      : "border-slate-300 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const chosen = licenseModalModel;
+                    setLicenseModalModel(null);
+                    void beginDownloadModel(chosen);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:brightness-110"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Accept &amp; Download</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -1082,7 +1258,8 @@ const MicLevelMeter = memo(function MicLevelMeter({
         } else {
           unlisten = fn;
         }
-      });
+      })
+      .catch(() => {});
 
     return () => {
       disposed = true;
