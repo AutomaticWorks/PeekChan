@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import {
   MessageSquare,
@@ -43,6 +43,24 @@ export const QuickActionPill = memo(function QuickActionPill({
   onExitToSettings,
   onToggleMute,
 }: QuickActionPillProps) {
+  const pointerActiveRef = useRef(false);
+  const keyActiveRef = useRef(false);
+  const onTalkPointerUpRef = useRef(onTalkPointerUp);
+
+  useEffect(() => {
+    onTalkPointerUpRef.current = onTalkPointerUp;
+  }, [onTalkPointerUp]);
+
+  useEffect(() => {
+    return () => {
+      if (pointerActiveRef.current || keyActiveRef.current) {
+        pointerActiveRef.current = false;
+        keyActiveRef.current = false;
+        onTalkPointerUpRef.current();
+      }
+    };
+  }, []);
+
   const talkLabel =
     sttMode === "hands_free_vad"
       ? vadActive
@@ -60,8 +78,59 @@ export const QuickActionPill = memo(function QuickActionPill({
     : echoMuted
       ? "bg-amber-500/80 text-white"
       : "bg-emerald-500 text-white";
+
+  const handleTalkPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    e.stopPropagation();
+    pointerActiveRef.current = true;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic or unsupported pointer capture
+    }
+    onTalkPointerDown();
+  };
+
+  const releaseTalkPointer = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!pointerActiveRef.current) return;
+    e.stopPropagation();
+    pointerActiveRef.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture already released
+      }
+    }
+    onTalkPointerUp();
+  };
+
+  const handleTalkKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if ((e.key !== "Enter" && e.key !== " ") || e.repeat) return;
+    e.preventDefault();
+    e.stopPropagation();
+    keyActiveRef.current = true;
+    onTalkPointerDown();
+  };
+
+  const handleTalkKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if ((e.key !== "Enter" && e.key !== " ") || !keyActiveRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    keyActiveRef.current = false;
+    onTalkPointerUp();
+  };
+
+  const handleTalkBlur = () => {
+    if (!keyActiveRef.current) return;
+    keyActiveRef.current = false;
+    onTalkPointerUp();
+  };
+
   return (
     <motion.div
+      role="toolbar"
+      aria-label="PeekChan quick actions"
       initial={{ opacity: 0, scale: 0.88, y: 8 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.9, y: 6 }}
@@ -70,6 +139,7 @@ export const QuickActionPill = memo(function QuickActionPill({
     >
       <PillButton
         active={chatOpen}
+        toggle
         label="Chat"
         onClick={onToggleChat}
       >
@@ -80,14 +150,14 @@ export const QuickActionPill = memo(function QuickActionPill({
         type="button"
         title={talkLabel}
         aria-label={talkLabel}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          onTalkPointerDown();
-        }}
-        onPointerUp={(e) => {
-          e.stopPropagation();
-          onTalkPointerUp();
-        }}
+        aria-pressed={talkActive}
+        onPointerDown={handleTalkPointerDown}
+        onPointerUp={releaseTalkPointer}
+        onPointerCancel={releaseTalkPointer}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={handleTalkKeyDown}
+        onKeyUp={handleTalkKeyUp}
+        onBlur={handleTalkBlur}
         className={`flex h-8 w-8 items-center justify-center rounded-full transition active:scale-90 ${
           talkActive
             ? talkActiveClass
@@ -99,6 +169,7 @@ export const QuickActionPill = memo(function QuickActionPill({
 
       <PillButton
         active={mode === "computer_use"}
+        toggle
         activeClass="bg-indigo-500 text-white"
         label={mode === "computer_use" ? "Mode: Computer Use" : "Mode: Chat-Only"}
         onClick={onToggleMode}
@@ -108,6 +179,7 @@ export const QuickActionPill = memo(function QuickActionPill({
 
       <PillButton
         active={muted}
+        toggle
         activeClass="bg-amber-500/80 text-white"
         label={muted ? "Unmute Voice" : "Mute Voice"}
         onClick={onToggleMute}
@@ -130,12 +202,14 @@ export const QuickActionPill = memo(function QuickActionPill({
 
 function PillButton({
   active,
+  toggle = false,
   activeClass = "bg-sky-500 text-white",
   label,
   onClick,
   children,
 }: {
   active: boolean;
+  toggle?: boolean;
   activeClass?: string;
   label: string;
   onClick: () => void;
@@ -146,6 +220,7 @@ function PillButton({
       type="button"
       title={label}
       aria-label={label}
+      aria-pressed={toggle ? active : undefined}
       onClick={(e) => {
         e.stopPropagation();
         onClick();
