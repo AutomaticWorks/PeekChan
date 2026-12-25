@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::computer_use::accessibility::{
-    default_os_accessibility, format_accessibility_for_llm, AccessibilitySnapshot,
+    default_os_accessibility, format_accessibility_for_llm,
 };
 use crate::computer_use::input::{
     clipboard_read_text, clipboard_write_text, detect_mouse_grab, execute_keyboard_action,
@@ -343,45 +343,54 @@ impl ComputerUseManager {
     ) -> Result<DesktopObservationTestResult, String> {
         let start = Instant::now();
         let app_clone = app.clone();
-        tokio::task::spawn_blocking(move || {
+
+        // Capture screenshot and OS accessibility tree concurrently so observation latency
+        // is max(screen, accessibility) instead of screen + accessibility.
+        let screen_task = tokio::task::spawn_blocking(move || {
             let cursor = get_cursor_position();
-            let captured = capture_active_monitor(
+            capture_active_monitor(
                 Some(&app_clone),
                 cursor,
                 DEFAULT_MAX_SCREENSHOT_EDGE,
                 DEFAULT_JPEG_QUALITY,
-            )?;
-            let ax = default_os_accessibility().capture_foreground_tree(40);
-            let sample_elements: Vec<String> = ax
-                .elements
-                .iter()
-                .take(8)
-                .map(|el| {
-                    let (ix, iy) = captured
-                        .transform
-                        .screen_to_screenshot(el.screen_x, el.screen_y);
-                    format!("[{}] {} \"{}\" @({}, {})", el.ref_id, el.role, el.name, ix, iy)
-                })
-                .collect();
+            )
+        });
+        let ax_task =
+            tokio::task::spawn_blocking(|| default_os_accessibility().capture_foreground_tree(40));
 
-            Ok(DesktopObservationTestResult {
-                monitor_name: captured.transform.monitor_name,
-                screen_width: captured.transform.screen_width,
-                screen_height: captured.transform.screen_height,
-                image_width: captured.transform.image_width,
-                image_height: captured.transform.image_height,
-                scale_factor: captured.transform.scale_factor,
-                jpeg_kb: ((captured.jpeg_bytes_len as f64) / 1024.0).ceil() as u32,
-                window_title: ax.window_title,
-                ui_element_count: ax.elements.len(),
-                sample_elements,
-                accessibility_available: ax.available,
-                accessibility_note: ax.note,
-                duration_ms: start.elapsed().as_millis() as u64,
+        let (screen_res, ax_res) = tokio::join!(screen_task, ax_task);
+        let captured =
+            screen_res.map_err(|e| format!("Observation test screen task failed: {}", e))??;
+        let ax =
+            ax_res.map_err(|e| format!("Observation test accessibility task failed: {}", e))?;
+
+        let sample_elements: Vec<String> = ax
+            .elements
+            .iter()
+            .take(8)
+            .map(|el| {
+                let (ix, iy) = captured
+                    .transform
+                    .screen_to_screenshot(el.screen_x, el.screen_y);
+                format!("[{}] {} \"{}\" @({}, {})", el.ref_id, el.role, el.name, ix, iy)
             })
+            .collect();
+
+        Ok(DesktopObservationTestResult {
+            monitor_name: captured.transform.monitor_name,
+            screen_width: captured.transform.screen_width,
+            screen_height: captured.transform.screen_height,
+            image_width: captured.transform.image_width,
+            image_height: captured.transform.image_height,
+            scale_factor: captured.transform.scale_factor,
+            jpeg_kb: ((captured.jpeg_bytes_len as f64) / 1024.0).ceil() as u32,
+            window_title: ax.window_title,
+            ui_element_count: ax.elements.len(),
+            sample_elements,
+            accessibility_available: ax.available,
+            accessibility_note: ax.note,
+            duration_ms: start.elapsed().as_millis() as u64,
         })
-        .await
-        .map_err(|e| format!("Observation test task failed: {}", e))?
     }
 
     /// Executes a single LLM tool call within a bounded ReAct loop, enforcing:
@@ -728,12 +737,20 @@ impl ComputerUseManager {
 
                 // Automatically omit base64 screenshot if active LLM does not support vision
                 let actually_attach_image = want_screenshot && supports_vision;
+                let need_ui_tree = want_ui_tree || !supports_vision;
                 let app_clone = app.clone();
-                let last_tf_arc = Arc::clone(&self.last_transform);
 
-                tokio::task::spawn_blocking(move || {
+                // Run screen capture + JPEG encoding concurrently with UI accessibility tree
+                // capture so multi-step ReAct observations pay max(screen, ui_tree) latency.
+                struct ScreenObservation {
+                    transform: CoordinateTransform,
+                    image: Option<(String, String)>,
+                    jpeg_kb: Option<u32>,
+                }
+
+                let screen_task = tokio::task::spawn_blocking(move || -> Result<ScreenObservation, String> {
                     let cursor = get_cursor_position();
-                    let (transform, image_opt, jpeg_kb) = if actually_attach_image {
+                    if actually_attach_image {
                         let cap = capture_active_monitor(
                             Some(&app_clone),
                             cursor,
@@ -741,48 +758,72 @@ impl ComputerUseManager {
                             DEFAULT_JPEG_QUALITY,
                         )?;
                         let kb = ((cap.jpeg_bytes_len as f64) / 1024.0).ceil() as u32;
-                        (
-                            cap.transform,
-                            Some((cap.media_type, cap.base64_data)),
-                            Some(kb),
-                        )
+                        Ok(ScreenObservation {
+                            transform: cap.transform,
+                            image: Some((cap.media_type, cap.base64_data)),
+                            jpeg_kb: Some(kb),
+                        })
                     } else {
                         let tf = current_monitor_transform(cursor, DEFAULT_MAX_SCREENSHOT_EDGE)?;
-                        (tf, None, None)
-                    };
-
-                    *crate::lock_unpoisoned(&last_tf_arc) = Some(transform.clone());
-
-                    let mut text = format!(
-                        "Desktop Observation (Monitor: '{}', Coordinate Space: {}x{}, OS Screen: {}x{} @ {:.0}% scale",
-                        transform.monitor_name,
-                        transform.image_width,
-                        transform.image_height,
-                        transform.screen_width,
-                        transform.screen_height,
-                        transform.scale_factor * 100.0
-                    );
-                    if let Some(kb) = jpeg_kb {
-                        text.push_str(&format!(", Screenshot JPEG: {} KB", kb));
-                    } else if want_screenshot && !supports_vision {
-                        text.push_str(", Vision omitted: current model is text-only — use UI tree coordinates below");
+                        Ok(ScreenObservation {
+                            transform: tf,
+                            image: None,
+                            jpeg_kb: None,
+                        })
                     }
-                    text.push_str(")\n");
+                });
 
-                    if want_ui_tree || !supports_vision {
-                        let snapshot: AccessibilitySnapshot =
-                            default_os_accessibility().capture_foreground_tree(60);
-                        text.push_str(&format_accessibility_for_llm(&snapshot, Some(&transform)));
+                let ax_task = if need_ui_tree {
+                    Some(tokio::task::spawn_blocking(|| {
+                        default_os_accessibility().capture_foreground_tree(60)
+                    }))
+                } else {
+                    None
+                };
+
+                let (screen_res, ax_opt) = match ax_task {
+                    Some(ax_handle) => {
+                        let (s, a) = tokio::join!(screen_task, ax_handle);
+                        let snapshot =
+                            a.map_err(|e| format!("Accessibility worker panicked: {}", e))?;
+                        (s, Some(snapshot))
                     }
+                    None => (screen_task.await, None),
+                };
 
-                    Ok(ToolExecutionOutput {
-                        text,
-                        image: image_opt,
-                        aborted_by_user: false,
-                    })
+                let ScreenObservation {
+                    transform,
+                    image: image_opt,
+                    jpeg_kb,
+                } = screen_res.map_err(|e| format!("Observation worker panicked: {}", e))??;
+
+                *crate::lock_unpoisoned(&self.last_transform) = Some(transform.clone());
+
+                let mut text = format!(
+                    "Desktop Observation (Monitor: '{}', Coordinate Space: {}x{}, OS Screen: {}x{} @ {:.0}% scale",
+                    transform.monitor_name,
+                    transform.image_width,
+                    transform.image_height,
+                    transform.screen_width,
+                    transform.screen_height,
+                    transform.scale_factor * 100.0
+                );
+                if let Some(kb) = jpeg_kb {
+                    text.push_str(&format!(", Screenshot JPEG: {} KB", kb));
+                } else if want_screenshot && !supports_vision {
+                    text.push_str(", Vision omitted: current model is text-only — use UI tree coordinates below");
+                }
+                text.push_str(")\n");
+
+                if let Some(snapshot) = ax_opt {
+                    text.push_str(&format_accessibility_for_llm(&snapshot, Some(&transform)));
+                }
+
+                Ok(ToolExecutionOutput {
+                    text,
+                    image: image_opt,
+                    aborted_by_user: false,
                 })
-                .await
-                .map_err(|e| format!("Observation worker panicked: {}", e))?
             }
 
             "mouse_action" => {
