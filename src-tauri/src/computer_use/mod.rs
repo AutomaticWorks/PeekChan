@@ -475,6 +475,11 @@ impl ComputerUseManager {
                     )
                     .await;
 
+                // Interacting with the confirmation card requires the user to move their mouse
+                // onto the overlay, so reset expected cursor tracking to avoid an immediate
+                // false-positive mouse-grab abort right after they click Allow/Deny.
+                self.reset_turn_tracking();
+
                 match decision {
                     Some(ConfirmationDecision::AllowOnce) => (risk, "allow_once".to_string()),
                     Some(ConfirmationDecision::AllowSession) => {
@@ -560,7 +565,16 @@ impl ComputerUseManager {
                         | Some(ConfirmationDecision::AllowSession) => {
                             *crate::lock_unpoisoned(&self.last_expected_cursor) = None;
                         }
+                        None if cancel.is_cancelled() => {
+                            *crate::lock_unpoisoned(&self.last_expected_cursor) = None;
+                            return ToolExecutionOutput {
+                                text: "Action cancelled.".to_string(),
+                                image: None,
+                                aborted_by_user: true,
+                            };
+                        }
                         _ => {
+                            *crate::lock_unpoisoned(&self.last_expected_cursor) = None;
                             self.record_audit(
                                 app,
                                 ActionAuditEntry {
@@ -1481,7 +1495,12 @@ pub fn status_pill_for_tool(tool_name: &str, args: &Value) -> String {
             }
         }
         "keyboard_action" => {
-            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("type");
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("type")
+                .trim()
+                .to_ascii_lowercase();
             if action == "hotkey" {
                 let chord = args
                     .get("keys")
@@ -1494,6 +1513,13 @@ pub fn status_pill_for_tool(tool_name: &str, args: &Value) -> String {
                     })
                     .unwrap_or_default();
                 format!("Pressing {}...", chord)
+            } else if action == "key_press" {
+                let keys = extract_key_press_names(args).join(", ");
+                if keys.is_empty() {
+                    "Pressing key...".to_string()
+                } else {
+                    format!("Pressing {}...", truncate_preview(&keys, 30))
+                }
             } else {
                 "Typing text...".to_string()
             }
@@ -1520,10 +1546,18 @@ pub fn summarize_tool_call(tool_name: &str, args: &Value) -> String {
             format!("mouse {} @({}, {})", action, x, y)
         }
         "keyboard_action" => {
-            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            let action = args
+                .get("action")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
             if action == "type_text" {
                 let t = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 format!("type \"{}\"", truncate_preview(t, 40))
+            } else if action == "key_press" {
+                let keys = extract_key_press_names(args).join(", ");
+                format!("key_press [{}]", truncate_preview(&keys, 60))
             } else {
                 let keys = args
                     .get("keys")
@@ -2372,5 +2406,44 @@ mod tests {
         reloaded.export_to_path(&md_path).unwrap();
         let md = fs::read_to_string(&md_path).unwrap();
         assert!(md.contains("observe_desktop"));
+    }
+
+    #[test]
+    fn key_press_text_fallback_is_visible_in_confirmation_detail_audit_summary_and_status_pill() {
+        let args = json!({ "action": "key_press", "text": "delete" });
+
+        let summary = summarize_tool_call("keyboard_action", &args);
+        assert_eq!(summary, "key_press [delete]");
+
+        let (_, _, detail) = describe_confirmation("keyboard_action", &args);
+        assert_eq!(detail, "key_press [delete]");
+
+        let pill = status_pill_for_tool("keyboard_action", &args);
+        assert_eq!(pill, "Pressing delete...");
+
+        // Explicit `keys` array still takes precedence over `text`
+        let multi = json!({ "action": "key_press", "keys": ["tab", "enter"], "text": "ignored" });
+        assert_eq!(
+            summarize_tool_call("keyboard_action", &multi),
+            "key_press [tab, enter]"
+        );
+        assert_eq!(
+            status_pill_for_tool("keyboard_action", &multi),
+            "Pressing tab, enter..."
+        );
+    }
+
+    #[test]
+    fn reset_turn_tracking_clears_expected_cursor_and_active_work_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = ComputerUseManager::new(dir.path());
+        assert!(!mgr.has_active_work());
+
+        *crate::lock_unpoisoned(&mgr.last_expected_cursor) = Some((400, 300));
+        assert!(mgr.has_active_work());
+
+        mgr.reset_turn_tracking();
+        assert!(!mgr.has_active_work());
+        assert!(crate::lock_unpoisoned(&mgr.last_expected_cursor).is_none());
     }
 }
