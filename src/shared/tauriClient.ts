@@ -19,6 +19,7 @@ import type {
   ConnectionTestResult,
   DashboardTab,
   DesktopObservationTestResult,
+  InteractiveRect,
   KokoroVoiceInfo,
   LlmProviderKind,
   MicDeviceInfo,
@@ -81,6 +82,13 @@ export const tauriClient = {
   saveOverlayPosition: () => invoke<OverlayEdgeInfo>("save_overlay_position"),
   resetOverlayPosition: () => invoke<OverlayEdgeInfo>("reset_overlay_position"),
   getOverlayEdgeInfo: () => invoke<OverlayEdgeInfo>("get_overlay_edge_info"),
+  setOverlayInteractiveRects: (rects: InteractiveRect[]) =>
+    invoke<void>("set_overlay_interactive_rects", { rects }),
+  setOverlayPointerActive: (active: boolean) =>
+    invoke<void>("set_overlay_pointer_active", { active }),
+  getAutostartEnabled: () => invoke<boolean>("get_autostart_enabled"),
+  setAutostartEnabled: (enabled: boolean) =>
+    invoke<boolean>("set_autostart_enabled", { enabled }),
   quitApp: () => invoke<void>("quit_app"),
   emitPreviewMood: (moodId: string) =>
     invoke<void>("emit_preview_mood", { moodId }),
@@ -264,6 +272,8 @@ export const tauriClient = {
     listen<boolean>("peekchan://overlay-visibility", (e) => cb(e.payload)),
   onOverlayEdge: (cb: (edge: OverlayEdgeInfo) => void): Promise<UnlistenFn> =>
     listen<OverlayEdgeInfo>("peekchan://overlay-edge", (e) => cb(e.payload)),
+  onQuickChatSummon: (cb: () => void): Promise<UnlistenFn> =>
+    listen<void>("peekchan://quick-chat-summon", () => cb()),
   onMoodChanged: (cb: (moodId: string) => void): Promise<UnlistenFn> =>
     listen<string>("peekchan://mood", (e) => cb(e.payload)),
   onAudioLevel: (cb: (level: number) => void): Promise<UnlistenFn> =>

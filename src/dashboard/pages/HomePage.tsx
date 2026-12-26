@@ -8,10 +8,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Keyboard,
   MessageSquare,
   Mic,
   Monitor,
+  MousePointerClick,
   Play,
+  Power,
   ShieldCheck,
   Sparkles,
   UserCircle2,
@@ -48,6 +51,9 @@ export function HomePage() {
   const [osPerms, setOsPerms] = useState<OsPermissionStatus | null>(null);
   const [shortcutStatus, setShortcutStatus] =
     useState<ShortcutRegistrationStatus | null>(null);
+  const [autostartEnabled, setAutostartEnabled] = useState<boolean | null>(null);
+  const [savingAutostart, setSavingAutostart] = useState(false);
+  const [quickChatDraft, setQuickChatDraft] = useState("");
   const mountedRef = useRef(true);
   const ttsSeqRef = useRef(0);
   const sttSeqRef = useRef(0);
@@ -135,6 +141,14 @@ export function HomePage() {
         if (active && !shortcutUpdatedByEvent) setShortcutStatus(st);
       })
       .catch(() => {});
+    void tauriClient
+      .getAutostartEnabled()
+      .then((enabled) => {
+        if (active) setAutostartEnabled(enabled);
+      })
+      .catch(() => {
+        if (active) setAutostartEnabled(false);
+      });
 
     const unlisteners: Array<() => void> = [];
     void Promise.allSettled([
@@ -186,6 +200,12 @@ export function HomePage() {
   useEffect(() => {
     setPreviewMoodId(null);
   }, [activePack?.id]);
+
+  useEffect(() => {
+    if (config) {
+      setQuickChatDraft(config.overlay.quick_chat_shortcut);
+    }
+  }, [config?.overlay.quick_chat_shortcut]);
 
   if (!config) return null;
   const brainReady =
@@ -251,6 +271,45 @@ export function HomePage() {
       pushToast("Companion overlay hidden", "info");
     } catch (err) {
       pushToast(`Failed to hide overlay: ${String(err)}`, "error");
+    }
+  };
+
+  const handleToggleAutostart = async (next: boolean) => {
+    setSavingAutostart(true);
+    try {
+      const actual = await tauriClient.setAutostartEnabled(next);
+      if (mountedRef.current) {
+        setAutostartEnabled(actual);
+      }
+      pushToast(
+        actual
+          ? "PeekChan will launch automatically when you sign in"
+          : "Disabled launch at login",
+        "success",
+      );
+    } catch (err) {
+      pushToast(`Could not update launch at login: ${String(err)}`, "error");
+    } finally {
+      if (mountedRef.current) {
+        setSavingAutostart(false);
+      }
+    }
+  };
+
+  const handleSaveQuickChatShortcut = async (rawValue: string) => {
+    const trimmed = rawValue.trim();
+    setQuickChatDraft(trimmed);
+    const saved = await patchConfig((c) => ({
+      ...c,
+      overlay: { ...c.overlay, quick_chat_shortcut: trimmed },
+    }));
+    if (saved) {
+      pushToast(
+        trimmed
+          ? `Quick-Chat hotkey set to ${trimmed}`
+          : "Quick-Chat global hotkey disabled",
+        "success",
+      );
     }
   };
 
@@ -538,6 +597,153 @@ export function HomePage() {
             ok={Boolean(config.persona.system_prompt.trim())}
             onClick={() => setActiveTab("persona")}
           />
+        </div>
+      </div>
+
+      {/* Desktop & Startup Behavior */}
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-[13px] font-semibold text-ink">Desktop &amp; Startup</h3>
+            <p className="text-xs text-ink-secondary">
+              Daily-driver controls for transparent overlay hit-testing, quick-chat summon, and login startup.
+            </p>
+          </div>
+          {shortcutStatus && config.overlay.quick_chat_shortcut && (
+            <span
+              className={`rounded border px-2 py-0.5 font-mono text-[11px] font-medium ${
+                shortcutStatus.quick_chat_registered
+                  ? "border-ok-border bg-ok-soft text-ok-text"
+                  : "border-warn-border bg-warn-soft text-warn-text"
+              }`}
+            >
+              {shortcutStatus.quick_chat_registered
+                ? `Quick Chat: ${shortcutStatus.quick_chat_shortcut}`
+                : shortcutStatus.quick_chat_error ?? "Hotkey inactive"}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-line bg-surface-subtle p-3.5 transition hover:border-line-strong">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                <MousePointerClick className="h-3.5 w-3.5 text-accent-text" />
+                <span>Click-Through Empty Area</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-ink-muted">
+                Pass clicks through empty transparent overlay space to apps behind PeekChan.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.overlay.click_through_empty}
+              onChange={(e) =>
+                void patchConfig((c) => ({
+                  ...c,
+                  overlay: { ...c.overlay, click_through_empty: e.target.checked },
+                }))
+              }
+              className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-line bg-surface-subtle p-3.5 transition hover:border-line-strong">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                <Power className="h-3.5 w-3.5 text-accent-text" />
+                <span>Launch at Login</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-ink-muted">
+                Start PeekChan automatically when you sign into your computer.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              disabled={savingAutostart || autostartEnabled === null}
+              checked={autostartEnabled ?? false}
+              onChange={(e) => void handleToggleAutostart(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-accent disabled:opacity-50"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-line bg-surface-subtle p-3.5 transition hover:border-line-strong">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                <Sparkles className="h-3.5 w-3.5 text-accent-text" />
+                <span>Start Directly in Overlay</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-ink-muted">
+                Summon the floating avatar immediately on launch and minimize setup to the tray.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.overlay.start_in_overlay}
+              onChange={(e) =>
+                void patchConfig((c) => ({
+                  ...c,
+                  overlay: { ...c.overlay, start_in_overlay: e.target.checked },
+                }))
+              }
+              className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+            />
+          </label>
+        </div>
+
+        {/* Global Quick-Chat Hotkey Bar */}
+        <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-subtle p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <Keyboard className="h-3.5 w-3.5 text-ink-muted" />
+              <span>Quick-Chat Summon Hotkey</span>
+            </div>
+            <p className="text-[11px] text-ink-muted">
+              Summons PeekChan and focuses the chat input from any app. Leave blank to disable.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              value={quickChatDraft}
+              onChange={(e) => setQuickChatDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleSaveQuickChatShortcut(quickChatDraft);
+                }
+              }}
+              placeholder="Alt+Shift+Space"
+              aria-label="Quick-Chat global shortcut"
+              className="w-40 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
+            />
+            <button
+              type="button"
+              onClick={() => void handleSaveQuickChatShortcut(quickChatDraft)}
+              className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition hover:bg-accent-hover"
+            >
+              Apply
+            </button>
+            {[
+              { label: "Alt+Shift+Space", value: "Alt+Shift+Space" },
+              { label: "Ctrl+Shift+K", value: "Ctrl+Shift+K" },
+              { label: "Off", value: "" },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => void handleSaveQuickChatShortcut(preset.value)}
+                className={`rounded-md border px-2 py-1 font-mono text-[10px] transition ${
+                  config.overlay.quick_chat_shortcut === preset.value
+                    ? "border-accent-border bg-accent-soft text-accent-text"
+                    : "border-line bg-surface text-ink-muted hover:text-ink"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>

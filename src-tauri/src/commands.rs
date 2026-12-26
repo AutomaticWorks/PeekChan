@@ -23,7 +23,7 @@ use crate::tts::model_manager::TtsModelCatalogEntry;
 use crate::tts::sherpa::{list_kokoro_voices as sherpa_kokoro_voices, KokoroVoiceInfo};
 use crate::tts::{TtsStatusInfo, TtsTestResult};
 use crate::updater::{UpdateCheckResult, UpdateInstallOutcome, UpdaterManager};
-use crate::windows::{self, OverlayEdgeInfo, OVERLAY_LABEL};
+use crate::windows::{self, InteractiveRect, OverlayEdgeInfo, OVERLAY_LABEL};
 use crate::{lock_unpoisoned, AppState};
 
 // ── Config Commands ──────────────────────────────────────────────────────────
@@ -90,13 +90,20 @@ pub fn update_config(
         let _ = windows::sync_overlay_window_size(&app, sanitized.overlay.avatar_size);
     }
 
+    if sanitized.overlay.click_through_empty != prev.overlay.click_through_empty {
+        state
+            .overlay_hit_test
+            .sync_watcher(&app, sanitized.overlay.click_through_empty);
+    }
+
     if sanitized.voice.muted || sanitized.voice.tts_engine == TtsEngineKind::Muted {
         state.tts.stop_and_clear(Some(&app));
     }
 
     let shortcuts_changed = sanitized.voice.ptt_shortcut != prev.voice.ptt_shortcut
         || sanitized.voice.stt_engine != prev.voice.stt_engine
-        || sanitized.safety.kill_switch_shortcut != prev.safety.kill_switch_shortcut;
+        || sanitized.safety.kill_switch_shortcut != prev.safety.kill_switch_shortcut
+        || sanitized.overlay.quick_chat_shortcut != prev.overlay.quick_chat_shortcut;
     if shortcuts_changed {
         state.stt.sync_global_shortcuts_async(app.clone());
     }
@@ -173,12 +180,16 @@ pub fn get_default_system_prompt() -> String {
 pub fn start_peekchan(app: AppHandle, state: State<'_, AppState>) -> Result<OverlayEdgeInfo, String> {
     let cfg = lock_unpoisoned(&state.config).clone();
     let edge = windows::start_peekchan_overlay(&app, &cfg)?;
+    state
+        .overlay_hit_test
+        .sync_watcher(&app, cfg.overlay.click_through_empty);
     state.stt.sync_hands_free_mode(&app, true);
     Ok(edge)
 }
 
 #[tauri::command]
 pub fn exit_overlay(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.overlay_hit_test.sync_watcher(&app, false);
     state.stt.stop_hands_free_vad(&app);
     windows::exit_overlay_to_dashboard(&app)
 }
@@ -246,6 +257,42 @@ pub fn get_overlay_edge_info(app: AppHandle) -> Result<OverlayEdgeInfo, String> 
         .get_webview_window(OVERLAY_LABEL)
         .ok_or_else(|| "Overlay window not found".to_string())?;
     Ok(windows::compute_overlay_edge_info(&overlay))
+}
+
+#[tauri::command]
+pub fn set_overlay_interactive_rects(state: State<'_, AppState>, rects: Vec<InteractiveRect>) {
+    state.overlay_hit_test.set_interactive_rects(rects);
+}
+
+#[tauri::command]
+pub fn set_overlay_pointer_active(app: AppHandle, state: State<'_, AppState>, active: bool) {
+    state.overlay_hit_test.set_pointer_active(active, &app);
+}
+
+#[tauri::command]
+pub fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| format!("Failed to read autostart status: {}", e))
+}
+
+#[tauri::command]
+pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let manager = app.autolaunch();
+    if enabled {
+        manager
+            .enable()
+            .map_err(|e| format!("Failed to enable launch at login: {}", e))?;
+    } else {
+        manager
+            .disable()
+            .map_err(|e| format!("Failed to disable launch at login: {}", e))?;
+    }
+    manager
+        .is_enabled()
+        .map_err(|e| format!("Failed to verify autostart status: {}", e))
 }
 
 #[tauri::command]

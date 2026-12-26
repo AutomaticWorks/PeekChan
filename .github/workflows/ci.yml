@@ -80,6 +80,23 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: Cache sherpa-onnx prebuilt libraries
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/target/sherpa-onnx-prebuilt
+          key: sherpa-onnx-prebuilt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            sherpa-onnx-prebuilt-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Invalidate stale sherpa-onnx-sys build cache if prebuilt libs are missing
+        shell: bash
+        run: |
+          if ! find src-tauri/target/sherpa-onnx-prebuilt -name '*sherpa-onnx-c-api*' -print -quit 2>/dev/null | grep -q .; then
+            rm -rf src-tauri/target/sherpa-onnx-prebuilt \
+                   src-tauri/target/debug/build/sherpa-onnx-sys-* \
+                   src-tauri/target/debug/.fingerprint/sherpa-onnx-sys-*
+          fi
+
       - name: Run Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
