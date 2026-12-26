@@ -3,7 +3,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::characters::manifest::CharacterPack;
 use crate::characters::CharacterManager;
-use crate::chat::history::ChatHistoryEntry;
+use crate::chat::history::{ChatHistoryEntry, ChatSearchHit, ChatSessionSummary};
+use crate::chat::memory::MemoryEntry;
 use crate::computer_use::accessibility::{
     check_os_permissions, open_os_permission_settings as open_os_perm_settings, OsPermissionStatus,
 };
@@ -736,25 +737,179 @@ pub fn abort_chat(app: AppHandle, state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn get_chat_history(state: State<'_, AppState>) -> Vec<ChatHistoryEntry> {
-    state.chat.list_history()
+pub fn get_chat_history(
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Vec<ChatHistoryEntry> {
+    state.chat.list_history(session_id.as_deref())
 }
 
 #[tauri::command]
-pub fn clear_chat_history(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    state.chat.clear_history()?;
+pub fn clear_chat_history(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Result<(), String> {
+    state.chat.clear_history(session_id.as_deref())?;
     let _ = app.emit("peekchan://history-updated", ());
     Ok(())
 }
 
 #[tauri::command]
-pub async fn export_chat_history(app: AppHandle, dest_path: String) -> Result<(), String> {
+pub async fn export_chat_history(
+    app: AppHandle,
+    dest_path: String,
+    session_id: Option<String>,
+) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        state.chat.export_history(&PathBuf::from(dest_path))
+        state
+            .chat
+            .export_history(session_id.as_deref(), &PathBuf::from(dest_path))
     })
     .await
     .map_err(|e| format!("Export chat history worker failed: {}", e))?
+}
+
+#[tauri::command]
+pub fn list_chat_sessions(state: State<'_, AppState>) -> Vec<ChatSessionSummary> {
+    state.chat.list_sessions()
+}
+
+#[tauri::command]
+pub fn get_active_session_id(state: State<'_, AppState>) -> String {
+    state.chat.active_session_id()
+}
+
+#[tauri::command]
+pub fn create_chat_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: Option<String>,
+) -> Result<ChatSessionSummary, String> {
+    if state.chat.abort_active() || state.computer_use.has_active_work() {
+        state.computer_use.emergency_stop(&app, false);
+    }
+    state.tts.stop_and_clear(Some(&app));
+    let session = state.chat.create_session(title.as_deref())?;
+    let _ = app.emit("peekchan://history-updated", ());
+    Ok(session)
+}
+
+#[tauri::command]
+pub fn switch_chat_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<ChatSessionSummary, String> {
+    if state.chat.abort_active() || state.computer_use.has_active_work() {
+        state.computer_use.emergency_stop(&app, false);
+    }
+    state.tts.stop_and_clear(Some(&app));
+    let session = state.chat.switch_session(&session_id)?;
+    let _ = app.emit("peekchan://history-updated", ());
+    Ok(session)
+}
+
+#[tauri::command]
+pub fn rename_chat_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    title: String,
+) -> Result<ChatSessionSummary, String> {
+    let session = state.chat.rename_session(&session_id, &title)?;
+    let _ = app.emit("peekchan://history-updated", ());
+    Ok(session)
+}
+
+#[tauri::command]
+pub fn delete_chat_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<String, String> {
+    let next_active = state.chat.delete_session(&session_id)?;
+    let _ = app.emit("peekchan://history-updated", ());
+    Ok(next_active)
+}
+
+#[tauri::command]
+pub fn search_chat_messages(
+    state: State<'_, AppState>,
+    query: String,
+    limit: Option<usize>,
+) -> Vec<ChatSearchHit> {
+    state.chat.search_messages(&query, limit.unwrap_or(50))
+}
+
+// ── Persistent Long-Term Memory Commands ─────────────────────────────────────
+
+#[tauri::command]
+pub fn list_memories(state: State<'_, AppState>) -> Vec<MemoryEntry> {
+    state.chat.list_memories()
+}
+
+#[tauri::command]
+pub fn add_memory(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    category: String,
+    content: String,
+    pinned: Option<bool>,
+) -> Result<MemoryEntry, String> {
+    let entry = state
+        .chat
+        .add_memory(&category, &content, pinned.unwrap_or(false), "manual")?;
+    let _ = app.emit("peekchan://memory-updated", ());
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn update_memory(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    category: Option<String>,
+    content: Option<String>,
+    pinned: Option<bool>,
+) -> Result<MemoryEntry, String> {
+    let entry =
+        state
+            .chat
+            .update_memory(&id, category.as_deref(), content.as_deref(), pinned)?;
+    let _ = app.emit("peekchan://memory-updated", ());
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn delete_memory(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, String> {
+    let deleted = state.chat.delete_memory(&id)?;
+    if deleted {
+        let _ = app.emit("peekchan://memory-updated", ());
+    }
+    Ok(deleted)
+}
+
+#[tauri::command]
+pub fn clear_memories(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.chat.clear_memories()?;
+    let _ = app.emit("peekchan://memory-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn export_memories(app: AppHandle, dest_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.chat.export_memories(&PathBuf::from(dest_path))
+    })
+    .await
+    .map_err(|e| format!("Export memories worker failed: {}", e))?
 }
 
 // ── Voice (TTS), Model Manager, VOICEVOX & Voice Cloning Commands ────────────

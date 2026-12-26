@@ -98,6 +98,13 @@ export interface SafetyConfig {
   kill_switch_shortcut: string;
 }
 
+export interface MemoryConfig {
+  enabled: boolean;
+  auto_remember_tools: boolean;
+  max_injected_memories: number;
+  episodic_recall_enabled: boolean;
+}
+
 export interface AppConfig {
   version: number;
   theme: string;
@@ -109,6 +116,7 @@ export interface AppConfig {
   voice: VoiceConfig;
   persona: PersonaConfig;
   safety: SafetyConfig;
+  memory: MemoryConfig;
 }
 
 export interface RecommendedVoice {
@@ -187,12 +195,40 @@ export interface ConnectionTestResult {
 
 export interface ChatHistoryEntry {
   id: string;
+  session_id?: string;
   role: "user" | "assistant" | string;
   text: string;
   mood: string | null;
   timestamp: string;
   provider: string | null;
   model: string | null;
+}
+
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+  last_message_preview: string | null;
+  is_active: boolean;
+}
+
+export interface ChatSearchHit {
+  message: ChatHistoryEntry;
+  session_title: string;
+}
+
+export type MemoryCategory = "profile" | "preference" | "project" | "rule" | "fact";
+
+export interface MemoryEntry {
+  id: string;
+  category: MemoryCategory | string;
+  content: string;
+  pinned: boolean;
+  source: "manual" | "assistant" | "auto" | string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ChatStartPayload {

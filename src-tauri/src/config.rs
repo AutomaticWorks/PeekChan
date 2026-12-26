@@ -267,6 +267,30 @@ impl Default for SafetyConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+pub struct MemoryConfig {
+    /// Master toggle for injecting persistent user memories into the system prompt.
+    pub enabled: bool,
+    /// Expose safe built-in `remember_memory` / `forget_memory` tools so PeekChan can learn facts automatically.
+    pub auto_remember_tools: bool,
+    /// Maximum number of long-term memory entries injected per turn (clamped 3..=30).
+    pub max_injected_memories: u32,
+    /// Retrieve relevant snippets from past conversation sessions via local SQLite FTS5.
+    pub episodic_recall_enabled: bool,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            auto_remember_tools: true,
+            max_injected_memories: 12,
+            episodic_recall_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub version: u32,
     pub theme: String,
@@ -278,6 +302,7 @@ pub struct AppConfig {
     pub voice: VoiceConfig,
     pub persona: PersonaConfig,
     pub safety: SafetyConfig,
+    pub memory: MemoryConfig,
 }
 
 impl Default for AppConfig {
@@ -293,6 +318,7 @@ impl Default for AppConfig {
             voice: VoiceConfig::default(),
             persona: PersonaConfig::default(),
             safety: SafetyConfig::default(),
+            memory: MemoryConfig::default(),
         }
     }
 }
@@ -326,6 +352,7 @@ impl AppConfig {
         self.voice.vad_threshold = clamp_finite(self.voice.vad_threshold, 0.5, 0.1, 0.95);
         self.voice.vad_min_silence_ms = self.voice.vad_min_silence_ms.clamp(250, 3000);
         self.safety.max_agent_steps = self.safety.max_agent_steps.clamp(1, 50);
+        self.memory.max_injected_memories = self.memory.max_injected_memories.clamp(3, 30);
         self
     }
 
@@ -394,6 +421,10 @@ mod tests {
         assert!(cfg.overlay.click_through_empty);
         assert!(!cfg.overlay.start_in_overlay);
         assert_eq!(cfg.overlay.quick_chat_shortcut, "Alt+Shift+Space");
+        assert!(cfg.memory.enabled);
+        assert!(cfg.memory.auto_remember_tools);
+        assert_eq!(cfg.memory.max_injected_memories, 12);
+        assert!(cfg.memory.episodic_recall_enabled);
     }
 
     #[test]
