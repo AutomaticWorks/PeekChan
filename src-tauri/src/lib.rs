@@ -16,6 +16,7 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
 
 use crate::characters::CharacterManager;
 use crate::chat::ChatOrchestrator;
@@ -25,7 +26,7 @@ use crate::llm::secrets::SecretStore;
 use crate::stt::SttManager;
 use crate::tts::TtsManager;
 use crate::updater::UpdaterManager;
-use crate::windows::{DASHBOARD_LABEL, OVERLAY_LABEL};
+use crate::windows::{OverlayClickThroughController, DASHBOARD_LABEL, OVERLAY_LABEL};
 
 pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| {
@@ -61,6 +62,7 @@ pub struct AppState {
     pub stt: Arc<SttManager>,
     pub computer_use: Arc<ComputerUseManager>,
     pub updater: Arc<UpdaterManager>,
+    pub overlay_hit_test: Arc<OverlayClickThroughController>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -73,6 +75,10 @@ pub fn run() {
         .init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -103,6 +109,7 @@ pub fn run() {
             let stt = Arc::new(SttManager::new(&app_data_dir, Arc::clone(&tts)));
             let computer_use = Arc::new(ComputerUseManager::new(&app_data_dir));
             let updater = Arc::new(UpdaterManager::new(&app_data_dir));
+            let overlay_hit_test = Arc::new(OverlayClickThroughController::new());
 
             app.manage(AppState {
                 app_data_dir,
@@ -114,18 +121,28 @@ pub fn run() {
                 stt: Arc::clone(&stt),
                 computer_use,
                 updater,
+                overlay_hit_test: Arc::clone(&overlay_hit_test),
             });
 
-            // Register global Push-to-Talk & Emergency Kill-Switch shortcuts asynchronously
+            // Register global Push-to-Talk, Quick-Chat & Emergency Kill-Switch shortcuts asynchronously
             stt.sync_global_shortcuts_async(app.handle().clone());
 
-            // Prepare overlay window flags on startup while keeping it hidden until "Start PeekChan"
+            // Prepare overlay window flags on startup
             if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
                 windows::apply_overlay_platform_flags(&overlay);
                 let _ = windows::sync_overlay_window_size(app.handle(), config.overlay.avatar_size);
             }
 
             setup_system_tray(app.handle())?;
+
+            // Optionally launch straight into the floating companion overlay on startup
+            if config.overlay.start_in_overlay
+                && windows::start_peekchan_overlay(app.handle(), &config).is_ok()
+            {
+                overlay_hit_test.sync_watcher(app.handle(), config.overlay.click_through_empty);
+                stt.sync_hands_free_mode(app.handle(), true);
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -152,6 +169,10 @@ pub fn run() {
             commands::save_overlay_position,
             commands::reset_overlay_position,
             commands::get_overlay_edge_info,
+            commands::set_overlay_interactive_rects,
+            commands::set_overlay_pointer_active,
+            commands::get_autostart_enabled,
+            commands::set_autostart_enabled,
             commands::quit_app,
             commands::emit_preview_mood,
             commands::list_character_packs,
@@ -257,11 +278,15 @@ fn setup_system_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             "toggle_overlay" => {
                 let state = app.state::<AppState>();
                 if windows::is_overlay_visible(app) {
+                    state.overlay_hit_test.sync_watcher(app, false);
                     state.stt.stop_hands_free_vad(app);
                     let _ = windows::exit_overlay_to_dashboard(app);
                 } else {
                     let cfg = lock_unpoisoned(&state.config).clone();
                     if windows::start_peekchan_overlay(app, &cfg).is_ok() {
+                        state
+                            .overlay_hit_test
+                            .sync_watcher(app, cfg.overlay.click_through_empty);
                         state.stt.sync_hands_free_mode(app, true);
                     }
                 }

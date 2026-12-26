@@ -95,6 +95,12 @@ pub struct OverlayConfig {
     pub bubble_auto_fade_secs: u32,
     /// Seconds before returning to default idle mood after speaking.
     pub idle_settle_secs: u32,
+    /// Pass mouse clicks through transparent empty overlay regions to windows underneath.
+    pub click_through_empty: bool,
+    /// Launch directly into the floating companion overlay on app startup (hiding dashboard to tray).
+    pub start_in_overlay: bool,
+    /// Global hotkey to summon & focus PeekChan's overlay quick-chat input (blank disables).
+    pub quick_chat_shortcut: String,
 }
 
 impl Default for OverlayConfig {
@@ -107,6 +113,9 @@ impl Default for OverlayConfig {
             position_y: None,
             bubble_auto_fade_secs: 8,
             idle_settle_secs: 4,
+            click_through_empty: true,
+            start_in_overlay: false,
+            quick_chat_shortcut: "Alt+Shift+Space".to_string(),
         }
     }
 }
@@ -308,6 +317,7 @@ impl AppConfig {
         self.overlay.opacity = clamp_finite(self.overlay.opacity, 1.0, 0.3, 1.0);
         self.overlay.bubble_auto_fade_secs = self.overlay.bubble_auto_fade_secs.clamp(2, 60);
         self.overlay.idle_settle_secs = self.overlay.idle_settle_secs.clamp(1, 30);
+        self.overlay.quick_chat_shortcut = self.overlay.quick_chat_shortcut.trim().to_string();
         self.brain.temperature = clamp_finite(self.brain.temperature, 0.7, 0.0, 2.0);
         self.brain.max_tokens = self.brain.max_tokens.clamp(64, 32768);
         self.voice.anime_pitch_semitones =
@@ -381,6 +391,9 @@ mod tests {
         assert_eq!(cfg.brain.model, "deepseek-flash");
         assert!(cfg.brain.supports_vision);
         assert_eq!(cfg.active_character_id, "peekchan-default");
+        assert!(cfg.overlay.click_through_empty);
+        assert!(!cfg.overlay.start_in_overlay);
+        assert_eq!(cfg.overlay.quick_chat_shortcut, "Alt+Shift+Space");
     }
 
     #[test]

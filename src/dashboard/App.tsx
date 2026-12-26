@@ -186,6 +186,12 @@ export function App() {
             "warning",
             { label: "Fix Hotkey", tab: "voice" },
           );
+        } else if (st.quick_chat_error) {
+          pushToast(
+            `Quick-Chat hotkey (${st.quick_chat_shortcut}) unavailable: ${st.quick_chat_error}`,
+            "warning",
+            { label: "Fix Hotkey", tab: "home" },
+          );
         }
       }),
     ]).then((fns) => {

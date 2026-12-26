@@ -116,7 +116,12 @@ export const AvatarSprite = memo(function AvatarSprite({
         window.clearTimeout(clickTimerRef.current);
         clickTimerRef.current = null;
       }
-      void getCurrentWindow().startDragging().catch(() => {});
+      void getCurrentWindow()
+        .startDragging()
+        .catch(() => {})
+        .finally(() => {
+          void tauriClient.setOverlayPointerActive(false).catch(() => {});
+        });
     }
   };
 
@@ -159,6 +164,7 @@ export const AvatarSprite = memo(function AvatarSprite({
 
   return (
     <div
+      data-peekchan-interactive="true"
       role="button"
       tabIndex={0}
       aria-label="PeekChan avatar — click for quick actions, double-click or right-click for menu"

@@ -10,6 +10,7 @@ interface MiniChatInputProps {
   pttShortcut?: string;
   streaming?: boolean;
   showMicButton?: boolean;
+  focusSeq?: number;
   onSubmit: (text: string) => void;
   onAbort?: () => void;
   onTalkPointerDown: () => void;
@@ -24,6 +25,7 @@ export const MiniChatInput = memo(function MiniChatInput({
   pttShortcut = "Alt+V",
   streaming = false,
   showMicButton = true,
+  focusSeq = 0,
   onSubmit,
   onAbort,
   onTalkPointerDown,
@@ -61,7 +63,7 @@ export const MiniChatInput = memo(function MiniChatInput({
 
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+  }, [focusSeq]);
 
   // Update subtle tactile ring on DOM ref while listening so 20 Hz mic-level events
   // never re-render MiniChatInput or OverlayApp.
@@ -164,6 +166,7 @@ export const MiniChatInput = memo(function MiniChatInput({
 
   return (
     <motion.form
+      data-peekchan-interactive="true"
       initial={{ opacity: 0, y: 5, scale: 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 5, scale: 0.96 }}

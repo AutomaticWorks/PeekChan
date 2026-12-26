@@ -129,6 +129,7 @@ export const QuickActionPill = memo(function QuickActionPill({
 
   return (
     <motion.div
+      data-peekchan-interactive="true"
       role="toolbar"
       aria-label="PeekChan quick actions"
       initial={{ opacity: 0, scale: 0.92, y: 6 }}

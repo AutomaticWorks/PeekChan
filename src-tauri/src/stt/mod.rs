@@ -77,6 +77,9 @@ pub struct ShortcutRegistrationStatus {
     pub kill_switch_shortcut: String,
     pub kill_switch_registered: bool,
     pub kill_switch_error: Option<String>,
+    pub quick_chat_shortcut: String,
+    pub quick_chat_registered: bool,
+    pub quick_chat_error: Option<String>,
 }
 
 enum CaptureMode {
@@ -129,6 +132,9 @@ impl SttManager {
                 },
                 kill_switch_registered: false,
                 kill_switch_error: None,
+                quick_chat_shortcut: "Alt+Shift+Space".to_string(),
+                quick_chat_registered: false,
+                quick_chat_error: None,
             }),
         }
     }
@@ -585,12 +591,13 @@ impl SttManager {
     }
 
     pub fn apply_global_shortcuts_blocking(&self, app: &AppHandle) -> ShortcutRegistrationStatus {
-        let (ptt_raw, kill_raw, stt_engine) = {
+        let (ptt_raw, kill_raw, quick_chat_raw, stt_engine) = {
             let state = app.state::<AppState>();
             let cfg = state.config.lock().unwrap_or_else(|e| e.into_inner());
             (
                 cfg.voice.ptt_shortcut.clone(),
                 cfg.safety.kill_switch_shortcut.clone(),
+                cfg.overlay.quick_chat_shortcut.clone(),
                 cfg.voice.stt_engine,
             )
         };
@@ -605,11 +612,20 @@ impl SttManager {
             kill_switch_shortcut: kill_raw.clone(),
             kill_switch_registered: false,
             kill_switch_error: None,
+            quick_chat_shortcut: quick_chat_raw.clone(),
+            quick_chat_registered: false,
+            quick_chat_error: None,
+        };
+
+        let ptt_active = stt_engine != SttEngineKind::Disabled && !ptt_raw.trim().is_empty();
+        let normalized_ptt = if ptt_active {
+            Some(normalize_shortcut_accelerator(&ptt_raw))
+        } else {
+            None
         };
 
         // 1. Register Push-to-Talk global shortcut (Hold to talk, release to transcribe & send)
-        if stt_engine != SttEngineKind::Disabled && !ptt_raw.trim().is_empty() {
-            let normalized = normalize_shortcut_accelerator(&ptt_raw);
+        if let Some(ref normalized) = normalized_ptt {
             match gs.on_shortcut(normalized.as_str(), |app_handle, _shortcut, event| {
                 let st = app_handle.state::<AppState>();
                 match event.state {
@@ -640,13 +656,20 @@ impl SttManager {
         }
 
         // 2. Register Emergency Kill-Switch global shortcut
-        if !kill_raw.trim().is_empty() {
-            let normalized_kill = normalize_shortcut_accelerator(&kill_raw);
-            if normalized_kill.eq_ignore_ascii_case(&normalize_shortcut_accelerator(&ptt_raw)) {
+        let normalized_kill = if !kill_raw.trim().is_empty() {
+            Some(normalize_shortcut_accelerator(&kill_raw))
+        } else {
+            None
+        };
+        if let Some(ref norm_kill) = normalized_kill {
+            if normalized_ptt
+                .as_deref()
+                .is_some_and(|p| norm_kill.eq_ignore_ascii_case(p))
+            {
                 status.kill_switch_error =
                     Some("Kill-switch shortcut conflicts with Push-to-Talk shortcut".to_string());
             } else {
-                match gs.on_shortcut(normalized_kill.as_str(), |app_handle, _shortcut, event| {
+                match gs.on_shortcut(norm_kill.as_str(), |app_handle, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         let st = app_handle.state::<AppState>();
                         st.chat.abort_active();
@@ -663,13 +686,62 @@ impl SttManager {
                         status.kill_switch_registered = true;
                         tracing::info!(
                             "Registered global Emergency Kill-Switch shortcut: {}",
-                            normalized_kill
+                            norm_kill
                         );
                     }
                     Err(err) => {
                         let msg = format!("Failed to register '{}': {}", kill_raw, err);
                         tracing::warn!("{}", msg);
                         status.kill_switch_error = Some(msg);
+                    }
+                }
+            }
+        }
+
+        // 3. Register Quick-Chat global summon shortcut (summons overlay + focuses MiniChatInput)
+        if !quick_chat_raw.trim().is_empty() {
+            let norm_qc = normalize_shortcut_accelerator(&quick_chat_raw);
+            if normalized_ptt
+                .as_deref()
+                .is_some_and(|p| norm_qc.eq_ignore_ascii_case(p))
+            {
+                status.quick_chat_error =
+                    Some("Quick-Chat shortcut conflicts with Push-to-Talk shortcut".to_string());
+            } else if normalized_kill
+                .as_deref()
+                .is_some_and(|k| norm_qc.eq_ignore_ascii_case(k))
+            {
+                status.quick_chat_error =
+                    Some("Quick-Chat shortcut conflicts with Kill-Switch shortcut".to_string());
+            } else {
+                match gs.on_shortcut(norm_qc.as_str(), |app_handle, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let st = app_handle.state::<AppState>();
+                        let cfg = crate::lock_unpoisoned(&st.config).clone();
+                        match crate::windows::summon_quick_chat_overlay(
+                            app_handle,
+                            &cfg,
+                            &st.overlay_hit_test,
+                        ) {
+                            Ok(was_hidden) => {
+                                if was_hidden {
+                                    st.stt.sync_hands_free_mode(app_handle, true);
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!("Quick-Chat summon failed: {}", err);
+                            }
+                        }
+                    }
+                }) {
+                    Ok(()) => {
+                        status.quick_chat_registered = true;
+                        tracing::info!("Registered global Quick-Chat shortcut: {}", norm_qc);
+                    }
+                    Err(err) => {
+                        let msg = format!("Failed to register '{}': {}", quick_chat_raw, err);
+                        tracing::warn!("{}", msg);
+                        status.quick_chat_error = Some(msg);
                     }
                 }
             }
@@ -1354,7 +1426,15 @@ mod tests {
 
     #[test]
     fn normalizes_and_parses_common_shortcuts() {
-        for raw in ["Alt+V", "F8", "Ctrl+Shift+Escape", "Cmd+Shift+Escape", "ctrl + alt + space"] {
+        for raw in [
+            "Alt+V",
+            "F8",
+            "Alt+Shift+Space",
+            "Ctrl+Shift+K",
+            "Ctrl+Shift+Escape",
+            "Cmd+Shift+Escape",
+            "ctrl + alt + space",
+        ] {
             let norm = normalize_shortcut_accelerator(raw);
             assert!(
                 Shortcut::from_str(&norm).is_ok(),

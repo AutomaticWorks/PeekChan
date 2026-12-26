@@ -43,9 +43,12 @@ export function OverlayApp() {
 
   const [pillOpen, setPillOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatFocusSeq, setChatFocusSeq] = useState(0);
   const [sttState, setSttState] = useState<string>("idle");
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [switchSubmenuOpen, setSwitchSubmenuOpen] = useState(false);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   const [bubbleText, setBubbleText] = useState<string>("");
   const [statusPill, setStatusPill] = useState<string | null>(null);
@@ -104,6 +107,128 @@ export function OverlayApp() {
       preloaded.length = 0;
     };
   }, [activePack]);
+
+  // Report exact interactive DOM bounds to the Rust click-through hit-tester and track
+  // active pointer gestures so empty transparent overlay areas pass clicks through cleanly.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    let disposed = false;
+    let rafId: number | null = null;
+    let settleTimer: number | null = null;
+    let lastSerialized = "";
+
+    const collectAndSend = () => {
+      if (disposed || !rootRef.current) return;
+      const nodes = rootRef.current.querySelectorAll<HTMLElement>(
+        '[data-peekchan-interactive="true"]',
+      );
+      const rects: Array<{ x: number; y: number; width: number; height: number }> = [];
+      for (const el of nodes) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0.5 && r.height > 0.5) {
+          rects.push({
+            x: Math.round(r.x),
+            y: Math.round(r.y),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          });
+        }
+      }
+      const key = JSON.stringify(rects);
+      if (key === lastSerialized) return;
+      lastSerialized = key;
+      void tauriClient.setOverlayInteractiveRects(rects).catch(() => {});
+    };
+
+    const scheduleSync = (withSettle: boolean) => {
+      if (disposed) return;
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          collectAndSend();
+        });
+      }
+      if (withSettle) {
+        if (settleTimer !== null) {
+          window.clearTimeout(settleTimer);
+        }
+        settleTimer = window.setTimeout(() => {
+          settleTimer = null;
+          collectAndSend();
+        }, 200);
+      }
+    };
+
+    const observedElements = new Set<Element>();
+    const resizeObserver = new ResizeObserver(() => {
+      scheduleSync(false);
+    });
+
+    const syncObservedElements = () => {
+      if (!rootRef.current) return;
+      const current = new Set<Element>([rootRef.current]);
+      rootRef.current
+        .querySelectorAll('[data-peekchan-interactive="true"]')
+        .forEach((el) => current.add(el));
+
+      for (const prev of observedElements) {
+        if (!current.has(prev)) {
+          resizeObserver.unobserve(prev);
+          observedElements.delete(prev);
+        }
+      }
+      for (const el of current) {
+        if (!observedElements.has(el)) {
+          resizeObserver.observe(el);
+          observedElements.add(el);
+        }
+      }
+    };
+
+    syncObservedElements();
+    scheduleSync(true);
+
+    const mutationObserver = new MutationObserver(() => {
+      syncObservedElements();
+      scheduleSync(true);
+    });
+    mutationObserver.observe(root, { childList: true, subtree: true });
+
+    const onResize = () => scheduleSync(false);
+    const onPointerDown = () => {
+      void tauriClient.setOverlayPointerActive(true).catch(() => {});
+    };
+    const onPointerEnd = () => {
+      void tauriClient.setOverlayPointerActive(false).catch(() => {});
+    };
+    const onBlur = () => {
+      void tauriClient.setOverlayPointerActive(false).catch(() => {});
+      setContextMenuOpen(false);
+      setSwitchSubmenuOpen(false);
+    };
+
+    window.addEventListener("resize", onResize);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerup", onPointerEnd, true);
+    window.addEventListener("pointercancel", onPointerEnd, true);
+    window.addEventListener("blur", onBlur);
+
+    return () => {
+      disposed = true;
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      mutationObserver.disconnect();
+      resizeObserver.disconnect();
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", onPointerEnd, true);
+      window.removeEventListener("pointercancel", onPointerEnd, true);
+      window.removeEventListener("blur", onBlur);
+      void tauriClient.setOverlayPointerActive(false).catch(() => {});
+    };
+  }, [config?.overlay.avatar_size, edge.horizontal_side, edge.vertical_side]);
 
   // Close menus cleanly with Escape key
   useEffect(() => {
@@ -221,6 +346,12 @@ export function OverlayApp() {
           .catch(() => {});
       }),
       tauriClient.onOverlayEdge((e) => setEdge(e)),
+      tauriClient.onQuickChatSummon(() => {
+        setContextMenuOpen(false);
+        setSwitchSubmenuOpen(false);
+        setChatOpen(true);
+        setChatFocusSeq((n) => n + 1);
+      }),
       tauriClient.onMoodChanged((moodId) => setCurrentMoodId(moodId)),
       tauriClient.onSttState((st) => {
         setSttState(st.state);
@@ -678,6 +809,7 @@ export function OverlayApp() {
             pttShortcut={config?.voice.ptt_shortcut ?? "Alt+V"}
             streaming={streaming}
             showMicButton={!pillOpen}
+            focusSeq={chatFocusSeq}
             onSubmit={(text) => void handleSendChat(text)}
             onAbort={() => void handleAbortChat()}
             onTalkPointerDown={() => void handleTalkPointerDown()}
@@ -712,6 +844,7 @@ export function OverlayApp() {
 
   return (
     <div
+      ref={rootRef}
       onClick={() => {
         if (contextMenuOpen) {
           setContextMenuOpen(false);
@@ -726,6 +859,7 @@ export function OverlayApp() {
       <AnimatePresence>
         {overlayNotice && (
           <motion.div
+            data-peekchan-interactive="true"
             initial={{ opacity: 0, y: isBelow ? -6 : 6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
@@ -788,6 +922,7 @@ export function OverlayApp() {
         <AnimatePresence>
           {contextMenuOpen && (
             <motion.div
+              data-peekchan-interactive="true"
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.94 }}

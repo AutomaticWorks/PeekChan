@@ -129,6 +129,7 @@ export const SpeechBubble = memo(function SpeechBubble({
 
   return (
     <motion.div
+      data-peekchan-interactive="true"
       initial={{ opacity: 0, scale: 0.94, y: verticalSide === "above" ? 6 : -6 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.95, y: verticalSide === "above" ? 4 : -4 }}

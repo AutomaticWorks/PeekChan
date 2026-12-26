@@ -30,6 +30,16 @@ export interface OverlayConfig {
   position_y: number | null;
   bubble_auto_fade_secs: number;
   idle_settle_secs: number;
+  click_through_empty: boolean;
+  start_in_overlay: boolean;
+  quick_chat_shortcut: string;
+}
+
+export interface InteractiveRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface BrainConfig {
@@ -388,6 +398,9 @@ export interface ShortcutRegistrationStatus {
   kill_switch_shortcut: string;
   kill_switch_registered: boolean;
   kill_switch_error: string | null;
+  quick_chat_shortcut: string;
+  quick_chat_registered: boolean;
+  quick_chat_error: string | null;
 }
 
 export type ActionRiskLevel = "read_only" | "low" | "destructive" | "critical";
