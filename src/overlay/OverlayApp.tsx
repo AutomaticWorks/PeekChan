@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertTriangle,
+  MessageSquarePlus,
   OctagonX,
   Power,
   RotateCcw,
@@ -722,6 +723,26 @@ export function OverlayApp() {
     }
   };
 
+  const handleNewChat = async () => {
+    setContextMenuOpen(false);
+    setSwitchSubmenuOpen(false);
+    try {
+      await tauriClient.createChatSession();
+      setStreaming(false);
+      setStatusPill(null);
+      setPendingConfirmation(null);
+      setBubbleIsError(false);
+      setErrorSettingsTab(null);
+      setBubbleText("Started a fresh conversation! What shall we talk about?");
+      setCurrentMoodId(resolveMoodForPack(activePack, ["happy", "idle"]));
+      setChatOpen(true);
+      setChatFocusSeq((n) => n + 1);
+      scheduleBubbleFade(config?.overlay.bubble_auto_fade_secs ?? 8);
+    } catch (err) {
+      showOverlayNotice(`Could not start a new chat: ${String(err)}`);
+    }
+  };
+
   const listening =
     sttState === "recording_ptt" || sttState === "vad_speech";
   const vadActive =
@@ -932,6 +953,12 @@ export function OverlayApp() {
                 edge.horizontal_side === "left" ? "right-2" : "left-2"
               } ${isBelow ? "top-2" : "bottom-4"}`}
             >
+              <ContextItem
+                icon={<MessageSquarePlus className="h-3.5 w-3.5 text-accent-text" />}
+                label="New Chat Session"
+                onClick={() => void handleNewChat()}
+              />
+
               <ContextItem
                 icon={<Settings className="h-3.5 w-3.5 text-ink-secondary" />}
                 label="Back to Config App"

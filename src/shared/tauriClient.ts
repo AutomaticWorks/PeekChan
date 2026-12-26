@@ -12,7 +12,9 @@ import type {
   ChatDonePayload,
   ChatErrorPayload,
   ChatHistoryEntry,
+  ChatSearchHit,
   ChatSentencePayload,
+  ChatSessionSummary,
   ChatStartPayload,
   ClickIndicatorPayload,
   ConfirmationDecision,
@@ -22,6 +24,7 @@ import type {
   InteractiveRect,
   KokoroVoiceInfo,
   LlmProviderKind,
+  MemoryEntry,
   MicDeviceInfo,
   ModelDownloadProgressPayload,
   ModelInfo,
@@ -165,10 +168,50 @@ export const tauriClient = {
   sendChatMessage: (userText: string) =>
     invoke<string>("send_chat_message", { userText }),
   abortChat: () => invoke<void>("abort_chat"),
-  getChatHistory: () => invoke<ChatHistoryEntry[]>("get_chat_history"),
-  clearChatHistory: () => invoke<void>("clear_chat_history"),
-  exportChatHistory: (destPath: string) =>
-    invoke<void>("export_chat_history", { destPath }),
+  getChatHistory: (sessionId?: string) =>
+    invoke<ChatHistoryEntry[]>("get_chat_history", {
+      sessionId: sessionId ?? null,
+    }),
+  clearChatHistory: (sessionId?: string) =>
+    invoke<void>("clear_chat_history", { sessionId: sessionId ?? null }),
+  exportChatHistory: (destPath: string, sessionId?: string) =>
+    invoke<void>("export_chat_history", {
+      destPath,
+      sessionId: sessionId ?? null,
+    }),
+  listChatSessions: () => invoke<ChatSessionSummary[]>("list_chat_sessions"),
+  getActiveSessionId: () => invoke<string>("get_active_session_id"),
+  createChatSession: (title?: string) =>
+    invoke<ChatSessionSummary>("create_chat_session", { title: title ?? null }),
+  switchChatSession: (sessionId: string) =>
+    invoke<ChatSessionSummary>("switch_chat_session", { sessionId }),
+  renameChatSession: (sessionId: string, title: string) =>
+    invoke<ChatSessionSummary>("rename_chat_session", { sessionId, title }),
+  deleteChatSession: (sessionId: string) =>
+    invoke<string>("delete_chat_session", { sessionId }),
+  searchChatMessages: (query: string, limit = 50) =>
+    invoke<ChatSearchHit[]>("search_chat_messages", { query, limit }),
+
+  // Persistent Long-Term Memory
+  listMemories: () => invoke<MemoryEntry[]>("list_memories"),
+  addMemory: (category: string, content: string, pinned = false) =>
+    invoke<MemoryEntry>("add_memory", { category, content, pinned }),
+  updateMemory: (args: {
+    id: string;
+    category?: string;
+    content?: string;
+    pinned?: boolean;
+  }) =>
+    invoke<MemoryEntry>("update_memory", {
+      id: args.id,
+      category: args.category ?? null,
+      content: args.content ?? null,
+      pinned: args.pinned ?? null,
+    }),
+  deleteMemory: (id: string) => invoke<boolean>("delete_memory", { id }),
+  clearMemories: () => invoke<void>("clear_memories"),
+  exportMemories: (destPath: string) =>
+    invoke<void>("export_memories", { destPath }),
 
   // Voice (TTS), Model Manager, VOICEVOX & Voice Cloning
   getTtsStatus: () => invoke<TtsStatusInfo>("get_tts_status"),
@@ -296,6 +339,8 @@ export const tauriClient = {
     listen<ChatCancelledPayload>("peekchan://chat-cancelled", (e) => cb(e.payload)),
   onHistoryUpdated: (cb: () => void): Promise<UnlistenFn> =>
     listen<void>("peekchan://history-updated", () => cb()),
+  onMemoryUpdated: (cb: () => void): Promise<UnlistenFn> =>
+    listen<void>("peekchan://memory-updated", () => cb()),
   onApiKeyUpdated: (cb: (status: ApiKeyStatus) => void): Promise<UnlistenFn> =>
     listen<ApiKeyStatus>("peekchan://api-key-updated", (e) => cb(e.payload)),
   emitNavigateTab: (tab: DashboardTab) => emit("peekchan://navigate-tab", tab),
